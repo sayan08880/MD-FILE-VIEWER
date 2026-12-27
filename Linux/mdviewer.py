@@ -408,7 +408,7 @@ class Viewer(QMainWindow):
 
         central = QWidget()
         self.column = QVBoxLayout(central)
-        self.column.setContentsMargins(12, 12, 12, 4)
+        self.column.setContentsMargins(12, 12, 12, 12)
         self.column.setSpacing(10)
         self.column.addWidget(split, 1)
         self.setCentralWidget(central)
@@ -420,6 +420,11 @@ class Viewer(QMainWindow):
         self.watcher.fileChanged.connect(lambda _: self.reload_timer.start())
 
         self.build_toolbar()
+        # The bottom bar only takes space while it has something to say.
+        status = self.statusBar()
+        status.setSizeGripEnabled(False)
+        status.messageChanged.connect(lambda text: status.setVisible(bool(text)))
+        status.hide()
         self.setAcceptDrops(True)
         self.resize(1100, 760)
         self.setWindowTitle("MD Viewer")
@@ -553,7 +558,7 @@ class Viewer(QMainWindow):
             self.watcher.removePaths(self.watcher.files())
         self.path = path
         self.setWindowTitle(f"{path.name} - MD Viewer")
-        self.statusBar().showMessage(str(path))
+        self.statusBar().showMessage(str(path), 3000)
         self.render()
 
     def render(self, keep_scroll=False):
