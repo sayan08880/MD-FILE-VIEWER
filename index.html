@@ -1,0 +1,71 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>MD Viewer</title>
+  <link rel="stylesheet" href="Web/style.css" />
+  <!-- Markdown + syntax highlight -->
+  <script src="https://cdn.jsdelivr.net/npm/marked/marked.min.js"></script>
+  <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.9.0/styles/github-dark.min.css" id="hljs-theme" />
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.9.0/highlight.min.js"></script>
+</head>
+<body>
+  <div class="app">
+    <!-- Top bar -->
+    <header class="topbar">
+      <div class="brand">
+        <svg class="logo" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8">
+          <path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"/>
+          <path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"/>
+          <path d="M8 7h8M8 11h6"/>
+        </svg>
+        <span>MD Viewer</span>
+      </div>
+
+      <div class="controls">
+        <!-- Theme dropdown -->
+        <div class="dropdown">
+          <button class="btn dropdown-toggle" id="themeBtn" type="button">
+            Theme ▾
+          </button>
+          <ul class="dropdown-menu" id="themeMenu">
+            <li data-theme="dark">Dark Glass</li>
+            <li data-theme="light">Light</li>
+            <li data-theme="oled">OLED Black</li>
+          </ul>
+        </div>
+
+        <label class="btn upload-btn" for="fileInput">
+          Open .md
+          <input type="file" id="fileInput" accept=".md,.markdown,.txt" hidden />
+        </label>
+
+        <button class="btn" id="sampleBtn" type="button">Sample</button>
+        <button class="btn" id="clearBtn" type="button">Clear</button>
+      </div>
+    </header>
+
+    <!-- Main content area (centered) -->
+    <main class="main">
+      <div class="viewer-card" id="viewerCard">
+        <div class="empty-state" id="emptyState">
+          <div class="empty-icon">📄</div>
+          <h2>Open a Markdown file</h2>
+          <p>Drop a <code>.md</code> file here or use the <strong>Open .md</strong> button.</p>
+          <p class="hint">Works fully offline after first load · GitHub Pages ready</p>
+        </div>
+        <article class="markdown-body" id="content" hidden></article>
+      </div>
+    </main>
+
+    <footer class="footer">
+      <span id="fileName">No file loaded</span>
+      <span class="sep">·</span>
+      <span>Static MD Viewer</span>
+    </footer>
+  </div>
+
+  <script src="Web/app.js"></script>
+</body>
+</html>
