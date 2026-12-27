@@ -1,40 +1,13 @@
-#!/usr/bin/env bash
-# MD Viewer setup for Linux: Arch, Ubuntu/Debian, Fedora. Writes and installs everything.
-set -euo pipefail
-DEST="$HOME/.Apps/mdviewer"
-
-if [[ $EUID -eq 0 ]]; then
-  echo "Run this as your normal user, not with sudo." >&2
-  exit 1
-fi
-
-PIP_PKGS="PySide6 markdown-it-py mdit-py-plugins pygments"
-USE_VENV=1
-if command -v pacman >/dev/null; then
-  USE_VENV=0
-  sudo pacman -S --needed python pyside6 qt6-webengine qt6-svg \
-    python-markdown-it-py python-mdit_py_plugins python-pygments xdg-utils
-elif command -v apt-get >/dev/null; then
-  sudo apt-get update
-  sudo apt-get install -y python3-venv libxcb-cursor0 libxkbcommon-x11-0 libnss3 xdg-utils
-elif command -v dnf >/dev/null; then
-  sudo dnf install -y python3 xcb-util-cursor libxkbcommon-x11 nss xdg-utils
-else
-  echo "Unknown distro: trying with the Python already installed."
-fi
-
-# close a running copy so the new build is what opens next
-pkill -f "mdviewer/mdviewer.py" 2>/dev/null || true
-mkdir -p "$DEST"
-
-cat > "$DEST/mdviewer.py" <<'MDVIEWER_PY'
 #!/usr/bin/env python3
 """MD Viewer - a view-only Markdown reader built on Qt WebEngine.
 
 Arch:   bash install.sh               (installs into ~/.Apps/mdviewer)
 Run:    python mdviewer.py [file.md]
+
+Diagrams and math need mermaid.min.js and katex.min.js next to this file.
 """
 import html
+import json
 import re
 import shutil
 import subprocess
@@ -43,7 +16,10 @@ import tempfile
 from pathlib import Path
 
 from markdown_it import MarkdownIt
+from markdown_it.token import Token
 from mdit_py_plugins.anchors import anchors_plugin
+from mdit_py_plugins.deflist import deflist_plugin
+from mdit_py_plugins.dollarmath import dollarmath_plugin
 from mdit_py_plugins.footnote import footnote_plugin
 from mdit_py_plugins.front_matter import front_matter_plugin
 from mdit_py_plugins.tasklists import tasklists_plugin
@@ -54,7 +30,8 @@ from pygments.util import ClassNotFound
 from PySide6.QtCore import QByteArray, QFileSystemWatcher, QSize, Qt, QTimer, QUrl
 from PySide6.QtGui import (QAction, QColor, QDesktopServices, QIcon, QKeySequence,
                            QLinearGradient, QPainter, QPalette, QPixmap, QRadialGradient)
-from PySide6.QtWebEngineCore import QWebEnginePage, QWebEngineSettings
+from PySide6.QtWebEngineCore import (QWebEnginePage, QWebEngineScript,
+                                     QWebEngineSettings)
 from PySide6.QtWebEngineWidgets import QWebEngineView
 from PySide6.QtWidgets import (QApplication, QFileDialog, QFrame, QHBoxLayout, QLineEdit,
                                QMainWindow, QMessageBox, QSplitter, QToolButton,
@@ -164,7 +141,102 @@ QToolTip {{ background: {t['panel']}; color: {t['fg']}; border: 1px solid {t['ed
 """
 
 
+# GitHub-style callouts: > [!NOTE] and friends.
+CALLOUTS = {"note": "#3b82f6", "tip": "#22c55e", "important": "#a855f7",
+            "warning": "#f59e0b", "caution": "#ef4444"}
+
+# Runs in an isolated JavaScript world, so the page CSP can keep blocking
+# every script that comes from the .md file itself.
+ENHANCE_JS = r"""
+(async () => {
+  const dark = %(dark)s;
+  if (window.katex) {
+    for (const el of document.querySelectorAll(".math:not([data-done])")) {
+      el.dataset.done = "1";
+      katex.render(el.textContent.trim(), el, {output: "mathml", throwOnError: false,
+                   displayMode: el.classList.contains("block")});
+    }
+  }
+  if (window.mermaid) {
+    mermaid.initialize({startOnLoad: false, securityLevel: "strict",
+                        theme: dark ? "dark" : "default"});
+    let n = 0;
+    for (const el of document.querySelectorAll("pre.mermaid:not([data-done])")) {
+      el.dataset.done = "1";
+      const id = "mmd" + Date.now() + "-" + (n++);
+      try {
+        const {svg} = await mermaid.render(id, el.textContent);
+        el.innerHTML = svg;
+        el.classList.add("drawn");
+      } catch (e) {
+        // Keep the source visible and say what is wrong with it.
+        document.getElementById("d" + id)?.remove();
+        const note = document.createElement("div");
+        note.className = "diagram-error";
+        note.textContent = "Mermaid error: " + e.message;
+        el.before(note);
+      }
+    }
+  }
+  if (%(scroll)s) window.scrollTo(0, %(scroll)s);
+})();
+"""
+
+
+def load_libraries():
+    """Read the bundled JavaScript; a missing file only turns that feature off."""
+    folder = Path(__file__).resolve().parent
+    found, missing = [], []
+    for name in ("mermaid.min.js", "katex.min.js"):
+        try:
+            found.append((folder / name).read_text(encoding="utf-8"))
+        except OSError:
+            missing.append(name)
+    return found, missing
+
+
+def callouts_rule(state):
+    tokens = state.tokens
+    for i, tok in enumerate(tokens[:-2]):
+        if tok.type != "blockquote_open" or tokens[i + 2].type != "inline":
+            continue
+        inline = tokens[i + 2]
+        m = re.match(r"\[!(\w+)\][ \t]*(?:\n|$)", inline.content)
+        if not m or m.group(1).lower() not in CALLOUTS:
+            continue
+        kind = m.group(1).lower()
+        tok.attrSet("class", f"callout {kind}")
+        inline.content = inline.content[m.end():]
+        title = Token("html_block", "", 0)
+        title.content = f'<p class="callout-title">{kind.title()}</p>\n'
+        tokens.insert(i + 1, title)
+
+
+def mark_rule(state):
+    """==highlighted text=="""
+    for block in state.tokens:
+        if block.type != "inline":
+            continue
+        children = []
+        for tok in block.children:
+            parts = re.split(r"==(?=\S)(.+?)(?<=\S)==", tok.content) if tok.type == "text" else []
+            if len(parts) < 2:
+                children.append(tok)
+                continue
+            for i, part in enumerate(parts):
+                if i % 2:
+                    children.append(Token("mark_open", "mark", 1))
+                text = Token("text", "", 0)
+                text.content = part
+                children.append(text)
+                if i % 2:
+                    children.append(Token("mark_close", "mark", -1))
+        block.children = children
+
+
 def highlight_code(code, lang, _attrs):
+    if lang.lower() == "mermaid":
+        return f'<pre class="mermaid">{html.escape(code)}</pre>'
     try:
         lexer = get_lexer_by_name(lang) if lang else TextLexer()
     except ClassNotFound:
@@ -179,6 +251,11 @@ def make_parser():
     md.enable(["table", "strikethrough"])
     md.use(front_matter_plugin).use(footnote_plugin).use(tasklists_plugin)
     md.use(anchors_plugin, max_level=6)
+    md.use(deflist_plugin)
+    md.use(dollarmath_plugin, allow_space=False, allow_digits=False, double_inline=True)
+    # Before "inline", so the [!NOTE] marker is removed before it is parsed.
+    md.core.ruler.before("inline", "callouts", callouts_rule)
+    md.core.ruler.push("mark", mark_rule)
     return md
 
 
@@ -235,6 +312,16 @@ th, tr:nth-child(even) td {{ background:{box}; }}
 hr {{ border:0; border-top:2px solid {line}; margin:2em 0; }}
 .task-list-item {{ list-style:none; }}
 .task-list-item input {{ margin:0 .5em 0 -1.4em; }}
+pre.mermaid.drawn {{ background:transparent; text-align:center; }}
+pre.mermaid svg {{ max-width:100%; height:auto; }}
+.diagram-error {{ color:#ef4444; font-size:.9em; }}
+mark {{ background:rgba(250,204,21,.35); color:inherit; border-radius:4px; padding:0 .2em; }}
+.math.block {{ overflow-x:auto; overflow-y:hidden; padding:4px 0; margin:1em 0; }}
+dt {{ font-weight:bold; }} dd {{ margin:0 0 .6em 1.6em; }}
+kbd {{ border:1px solid {line}; border-bottom-width:3px; border-radius:6px; padding:0 .4em; }}
+blockquote.callout {{ color:{t['fg']}; background:{box}; border-radius:10px; padding:.2em 1em; }}
+.callout-title {{ font-weight:bold; }}
+{"".join(f"blockquote.{k} {{ border-left-color:{c}; }} .{k} > .callout-title {{ color:{c}; }}" for k, c in CALLOUTS.items())}
 </style></head><body>{body}</body></html>"""
 
 
@@ -269,6 +356,7 @@ class Viewer(QMainWindow):
         self.page_file = Path(self.tmp.name) / "page.html"
         self.page_url = QUrl.fromLocalFile(str(self.page_file))
         self.scroll_to = 0
+        self.libraries, self.missing = load_libraries()
 
         self.view = QWebEngineView()
         self.view.setPage(Page(self))
@@ -320,6 +408,8 @@ class Viewer(QMainWindow):
         self.setWindowTitle("MD Viewer")
         self.apply_theme()
         self.render()
+        if self.missing:
+            self.statusBar().showMessage("Missing next to mdviewer.py: " + ", ".join(self.missing))
 
     def build_toolbar(self):
         self.bar = QFrame(objectName="glass")
@@ -438,7 +528,7 @@ class Viewer(QMainWindow):
                 continue
             level = int(tok.tag[1])
             title = "".join(c.content for c in tokens[i + 1].children
-                            if c.type in ("text", "code_inline"))
+                            if c.type in ("text", "code_inline", "math_inline"))
             item = QTreeWidgetItem([title])
             item.setData(0, Qt.UserRole, tok.attrGet("id"))
             while stack and stack[-1][0] >= level:
@@ -456,8 +546,22 @@ class Viewer(QMainWindow):
         self.view.setUrl(url)
 
     def restore_scroll(self, ok):
-        if ok and self.scroll_to:
-            self.view.page().runJavaScript(f"window.scrollTo(0, {self.scroll_to});")
+        """After a load: draw diagrams and math, then return to the old position."""
+        if not ok:
+            return
+        page, world = self.view.page(), QWebEngineScript.ApplicationWorld
+        # The libraries are large, so send them only if this document needs them.
+        check = 'document.querySelector("pre.mermaid, .math") !== null && !window.enhanceReady'
+        dark, scroll = json.dumps(self.theme == "dark"), json.dumps(self.scroll_to)
+
+        def run(needs_libraries):
+            if needs_libraries:
+                for source in self.libraries:
+                    page.runJavaScript(source + "\n;void 0;", world)
+                page.runJavaScript("window.enhanceReady = true;", world)
+            page.runJavaScript(ENHANCE_JS % {"dark": dark, "scroll": scroll}, world)
+
+        page.runJavaScript(check, world, run)
 
     def zoom(self, step):
         self.view.setZoomFactor(min(3.0, max(0.5, self.view.zoomFactor() + step)))
@@ -535,29 +639,3 @@ def main():
 
 if __name__ == "__main__":
     main()
-MDVIEWER_PY
-
-cat > "$DEST/mdviewer.svg" <<'MDVIEWER_SVG'
-<svg xmlns="http://www.w3.org/2000/svg" width="256" height="256" viewBox="0 0 256 256">
-  <rect x="8" y="8" width="240" height="240" rx="58" fill="#000"/>
-  <rect x="8" y="8" width="240" height="240" rx="58" fill="none" stroke="#8be9fd" stroke-opacity=".45" stroke-width="4"/>
-  <g fill="none" stroke="#fff" stroke-width="18" stroke-linecap="round" stroke-linejoin="round">
-    <path d="M48 168V90l34 40 34-40v78"/>
-    <path d="M178 88v76M148 138l30 30 30-30" stroke="#8be9fd"/>
-  </g>
-</svg>
-MDVIEWER_SVG
-
-PY=/usr/bin/python
-if [[ $USE_VENV -eq 1 ]]; then
-  python3 -m venv "$DEST/.venv"
-  "$DEST/.venv/bin/pip" install --upgrade $PIP_PKGS
-  PY="$DEST/.venv/bin/python"
-fi
-"$PY" "$DEST/mdviewer.py" --install
-
-# refresh KDE's app and icon cache
-rm -f "$HOME/.cache/icon-cache.kcache"
-if command -v kbuildsycoca6 >/dev/null; then kbuildsycoca6 --noincremental >/dev/null 2>&1 || true; fi
-
-echo "Done: full black build installed in $DEST"
