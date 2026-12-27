@@ -1,0 +1,563 @@
+#!/usr/bin/env bash
+# MD Viewer setup for Linux: Arch, Ubuntu/Debian, Fedora. Writes and installs everything.
+set -euo pipefail
+DEST="$HOME/.Apps/mdviewer"
+
+if [[ $EUID -eq 0 ]]; then
+  echo "Run this as your normal user, not with sudo." >&2
+  exit 1
+fi
+
+PIP_PKGS="PySide6 markdown-it-py mdit-py-plugins pygments"
+USE_VENV=1
+if command -v pacman >/dev/null; then
+  USE_VENV=0
+  sudo pacman -S --needed python pyside6 qt6-webengine qt6-svg \
+    python-markdown-it-py python-mdit_py_plugins python-pygments xdg-utils
+elif command -v apt-get >/dev/null; then
+  sudo apt-get update
+  sudo apt-get install -y python3-venv libxcb-cursor0 libxkbcommon-x11-0 libnss3 xdg-utils
+elif command -v dnf >/dev/null; then
+  sudo dnf install -y python3 xcb-util-cursor libxkbcommon-x11 nss xdg-utils
+else
+  echo "Unknown distro: trying with the Python already installed."
+fi
+
+# close a running copy so the new build is what opens next
+pkill -f "mdviewer/mdviewer.py" 2>/dev/null || true
+mkdir -p "$DEST"
+
+cat > "$DEST/mdviewer.py" <<'MDVIEWER_PY'
+#!/usr/bin/env python3
+"""MD Viewer - a view-only Markdown reader built on Qt WebEngine.
+
+Arch:   bash install.sh               (installs into ~/.Apps/mdviewer)
+Run:    python mdviewer.py [file.md]
+"""
+import html
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+from pathlib import Path
+
+from markdown_it import MarkdownIt
+from mdit_py_plugins.anchors import anchors_plugin
+from mdit_py_plugins.footnote import footnote_plugin
+from mdit_py_plugins.front_matter import front_matter_plugin
+from mdit_py_plugins.tasklists import tasklists_plugin
+from pygments import highlight
+from pygments.formatters import HtmlFormatter
+from pygments.lexers import TextLexer, get_lexer_by_name
+from pygments.util import ClassNotFound
+from PySide6.QtCore import QByteArray, QFileSystemWatcher, QSize, Qt, QTimer, QUrl
+from PySide6.QtGui import (QAction, QColor, QDesktopServices, QIcon, QKeySequence,
+                           QLinearGradient, QPainter, QPalette, QPixmap, QRadialGradient)
+from PySide6.QtWebEngineCore import QWebEnginePage, QWebEngineSettings
+from PySide6.QtWebEngineWidgets import QWebEngineView
+from PySide6.QtWidgets import (QApplication, QFileDialog, QFrame, QHBoxLayout, QLineEdit,
+                               QMainWindow, QMessageBox, QSplitter, QToolButton,
+                               QTreeWidget, QTreeWidgetItem, QVBoxLayout, QWidget)
+
+APP_ICON = Path(__file__).resolve().with_name("mdviewer.svg")
+EXTENSIONS = {".md", ".markdown", ".mdown", ".mkd"}
+
+THEMES = {
+    "dark": dict(bg="#000000", fg="#f2f4f8", muted="#9aa0ad", link="#7cc4ff",
+                 accent="#8be9fd", panel="#000000", style="github-dark",
+                 glass="#000000", edge="rgba(255,255,255,38)",
+                 shine="rgba(255,255,255,38)", hover="rgba(139,233,253,46)",
+                 blobs=()),
+    "light": dict(bg="#e9eefb", fg="#1b2033", muted="#545d78", link="#0a63c9",
+                  accent="#6a2fd0", panel="#f4f6fd", style="default",
+                  glass="rgba(255,255,255,120)", edge="rgba(255,255,255,190)",
+                  shine="rgba(255,255,255,255)", hover="rgba(106,47,208,36)",
+                  blobs=((0.12, 0.15, "#b3a1ff"), (0.88, 0.22, "#8fe3f5"),
+                         (0.55, 0.95, "#ffb3d6"))),
+}
+
+ICONS = {
+    "Open": '<path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/>',
+    "Sidebar": '<rect x="3" y="4" width="18" height="16" rx="3"/><path d="M9 4v16"/>',
+    "Theme": '<circle cx="12" cy="12" r="8"/><path d="M12 4v16M12 8h6M12 12h8M12 16h6"/>',
+    "Zoom out": '<circle cx="11" cy="11" r="7"/><path d="M8 11h6M16.5 16.5 21 21"/>',
+    "Zoom in": '<circle cx="11" cy="11" r="7"/><path d="M8 11h6M11 8v6M16.5 16.5 21 21"/>',
+    "Reset": '<path d="M4 12a8 8 0 1 0 2.5-5.8M4 4v5h5"/>',
+    "Hide bar": '<path d="M6 14l6-6 6 6"/>',
+}
+
+
+def icon(name, color):
+    svg = (f'<svg xmlns="http://www.w3.org/2000/svg" width="48" height="48" viewBox="0 0 24 24" '
+           f'fill="none" stroke="{color}" stroke-width="1.8" stroke-linecap="round" '
+           f'stroke-linejoin="round">{ICONS[name]}</svg>')
+    pix = QPixmap()
+    pix.loadFromData(QByteArray(svg.encode()), "SVG")
+    return QIcon(pix)
+
+
+class GlassButton(QToolButton):
+    """Rounded button whose icon changes colour together with its text on hover."""
+
+    def __init__(self, name):
+        super().__init__()
+        self.name = name
+        self.colors = ("#ffffff", "#ffffff")
+        self.setText(name)
+        self.setToolButtonStyle(Qt.ToolButtonTextBesideIcon)
+        self.setIconSize(QSize(18, 18))
+        self.setCursor(Qt.PointingHandCursor)
+        self.setFocusPolicy(Qt.NoFocus)
+
+    def recolor(self, normal, hover):
+        self.colors = (normal, hover)
+        self.setIcon(icon(self.name, hover if self.underMouse() else normal))
+
+    def enterEvent(self, event):
+        self.setIcon(icon(self.name, self.colors[1]))
+        super().enterEvent(event)
+
+    def leaveEvent(self, event):
+        self.setIcon(icon(self.name, self.colors[0]))
+        super().leaveEvent(event)
+
+
+def stylesheet(t):
+    top = t["glass"] if t["bg"] == "#000000" else t["edge"]
+    glass = (f"background: qlineargradient(x1:0,y1:0,x2:0,y2:1, stop:0 {top},"
+             f" stop:0.18 {t['glass']}, stop:1 {t['glass']});"
+             f" border: 1px solid {t['edge']}; border-top-color: {t['shine']};")
+    return f"""
+QWidget {{ color: {t['fg']}; font-size: 13px; }}
+QFrame#glass {{ {glass} border-radius: 18px; }}
+QToolButton {{ background: transparent; border: 1px solid transparent;
+  border-radius: 12px; padding: 7px 11px; }}
+QToolButton:hover {{ background: {t['hover']}; border-color: {t['edge']}; color: {t['accent']}; }}
+QToolButton:pressed {{ background: {t['hover']}; }}
+QLineEdit {{ background: {t['glass']}; border: 1px solid {t['edge']};
+  border-radius: 14px; padding: 7px 14px; }}
+QLineEdit:hover, QLineEdit:focus {{ border-color: {t['accent']}; }}
+QTreeWidget {{ background: transparent; border: none; outline: 0; }}
+QTreeWidget::item {{ padding: 5px 6px; border-radius: 9px; }}
+QTreeWidget::item:hover {{ background: {t['hover']}; color: {t['accent']}; }}
+QTreeWidget::item:selected {{ background: {t['hover']}; color: {t['fg']}; }}
+QHeaderView {{ background: transparent; border: none; }}
+QHeaderView::section {{ background: transparent; border: none; padding: 6px;
+  color: {t['muted']}; font-weight: bold; }}
+QSplitter::handle {{ background: transparent; }}
+QStatusBar {{ background: transparent; color: {t['muted']}; }}
+QScrollBar:vertical {{ background: transparent; width: 9px; }}
+QScrollBar::handle:vertical {{ background: {t['edge']}; border-radius: 4px; min-height: 30px; }}
+QScrollBar::add-line, QScrollBar::sub-line {{ width: 0; height: 0; }}
+QDialog {{ background: {t['panel']}; }}
+QDialog QListView, QDialog QTreeView {{ background: {t['panel']}; border: 1px solid {t['edge']}; }}
+QPushButton, QComboBox {{ background: {t['glass']}; border: 1px solid {t['edge']};
+  border-radius: 11px; padding: 6px 14px; }}
+QPushButton:hover, QComboBox:hover {{ background: {t['hover']}; color: {t['accent']}; }}
+QListView, QTreeView {{ border-radius: 12px; }}
+QMenu {{ background: {t['panel']}; border: 1px solid {t['edge']}; border-radius: 12px; padding: 5px; }}
+QMenu::item {{ padding: 6px 18px; border-radius: 8px; }}
+QMenu::item:selected {{ background: {t['hover']}; color: {t['accent']}; }}
+QToolTip {{ background: {t['panel']}; color: {t['fg']}; border: 1px solid {t['edge']};
+  border-radius: 8px; padding: 4px 8px; }}
+"""
+
+
+def highlight_code(code, lang, _attrs):
+    try:
+        lexer = get_lexer_by_name(lang) if lang else TextLexer()
+    except ClassNotFound:
+        lexer = TextLexer()
+    # Output starting with <pre makes markdown-it use it unchanged.
+    body = highlight(code, lexer, HtmlFormatter(nowrap=True))
+    return f'<pre class="code"><code>{body}</code></pre>'
+
+
+def make_parser():
+    md = MarkdownIt("commonmark", {"html": True, "highlight": highlight_code})
+    md.enable(["table", "strikethrough"])
+    md.use(front_matter_plugin).use(footnote_plugin).use(tasklists_plugin)
+    md.use(anchors_plugin, max_level=6)
+    return md
+
+
+def absolutize(body, folder):
+    """Point relative image/link paths at the folder of the open file."""
+    base = QUrl.fromLocalFile(str(folder) + "/")
+
+    def fix(m):
+        attr, value = m.group(1), html.unescape(m.group(2))
+        if value.startswith("#") or re.match(r"^[a-zA-Z][\w+.-]+:", value):
+            return m.group(0)
+        url = base.resolved(QUrl(value)).toString(QUrl.FullyEncoded)
+        return f'{attr}="{html.escape(url)}"'
+
+    return re.sub(r'\b(src|href)="([^"]*)"', fix, body)
+
+
+def build_page(body, theme):
+    t = THEMES[theme]
+    code_css = HtmlFormatter(style=t["style"]).get_style_defs("pre.code")
+    box = "#000000" if theme == "dark" else "rgba(255,255,255,.55)"
+    line = "rgba(255,255,255,.16)" if theme == "dark" else "rgba(80,90,140,.2)"
+    # CSP blocks any script hidden inside an untrusted .md file.
+    return f"""<!DOCTYPE html><html><head><meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy"
+ content="default-src 'none'; img-src file: https: http: data:; style-src 'unsafe-inline'">
+<style>
+{code_css}
+html {{ background:transparent; color-scheme:{theme}; }}
+::-webkit-scrollbar {{ width:9px; height:9px; background:transparent; }}
+::-webkit-scrollbar-thumb {{ background:rgba(140,150,190,.4); border-radius:9px; }}
+h1:hover,h2:hover,h3:hover {{ color:{t['accent']}; transition:color .2s; }}
+body {{ color:{t['fg']}; max-width:860px; margin:0 auto; padding:32px 40px 80px;
+ font:16px/1.65 -apple-system,"Segoe UI","Noto Sans",Ubuntu,sans-serif;
+ overflow-wrap:break-word; }}
+h1,h2,h3,h4,h5,h6 {{ line-height:1.3; margin:1.5em 0 .6em; }}
+h1,h2 {{ border-bottom:1px solid {line}; padding-bottom:.3em; }}
+body > :first-child {{ margin-top:0; }}
+a {{ color:{t['link']}; text-decoration:none; }} a:hover {{ text-decoration:underline; }}
+img {{ max-width:100%; border-radius:12px; }}
+code {{ font-family:"JetBrains Mono","Fira Code",Consolas,"DejaVu Sans Mono",monospace;
+ font-size:.88em; background:{box}; padding:.15em .35em; border-radius:5px; }}
+pre, pre.code {{ background:{box}; border:1px solid {line};
+ border-radius:16px; padding:14px 16px; overflow-x:auto; line-height:1.5; }}
+pre code {{ background:none; padding:0; }}
+blockquote {{ margin:1em 0; padding:0 1em; color:{t['muted']};
+ border-left:4px solid {line}; }}
+table {{ border-collapse:separate; border-spacing:0; border-radius:12px; display:block; width:fit-content; max-width:100%; overflow-x:auto; margin:1em 0; }}
+table {{ border:1px solid {line}; }}
+th,td {{ border:solid {line}; border-width:0 1px 1px 0; padding:6px 13px; }}
+tr > :last-child {{ border-right:0; }}
+tbody tr:last-child td {{ border-bottom:0; }}
+th, tr:nth-child(even) td {{ background:{box}; }}
+hr {{ border:0; border-top:2px solid {line}; margin:2em 0; }}
+.task-list-item {{ list-style:none; }}
+.task-list-item input {{ margin:0 .5em 0 -1.4em; }}
+</style></head><body>{body}</body></html>"""
+
+
+class Page(QWebEnginePage):
+    """Keeps the view read-only: decides what a clicked link may do."""
+
+    def __init__(self, window):
+        super().__init__(window)
+        self.window_ = window
+
+    def acceptNavigationRequest(self, url, nav_type, is_main_frame):
+        if url.toLocalFile() == self.window_.page_url.toLocalFile():
+            return True
+        if nav_type == QWebEnginePage.NavigationTypeLinkClicked:
+            if url.scheme() in ("http", "https", "mailto"):
+                QDesktopServices.openUrl(url)
+            elif url.isLocalFile() and Path(url.toLocalFile()).suffix.lower() in EXTENSIONS:
+                path = url.toLocalFile()
+                QTimer.singleShot(0, lambda: self.window_.open_file(path))
+            else:
+                self.window_.statusBar().showMessage("Only Markdown and web links open", 4000)
+        return False
+
+
+class Viewer(QMainWindow):
+    def __init__(self):
+        super().__init__()
+        self.theme = "dark"
+        self.path = None
+        self.parser = make_parser()
+        self.tmp = tempfile.TemporaryDirectory(prefix="mdviewer-")
+        self.page_file = Path(self.tmp.name) / "page.html"
+        self.page_url = QUrl.fromLocalFile(str(self.page_file))
+        self.scroll_to = 0
+
+        self.view = QWebEngineView()
+        self.view.setPage(Page(self))
+        self.view.setContextMenuPolicy(Qt.NoContextMenu)
+        self.view.setAcceptDrops(False)
+        self.view.setAttribute(Qt.WA_TranslucentBackground)
+        self.view.setStyleSheet("background: transparent")
+        self.view.page().setBackgroundColor(Qt.transparent)
+        self.view.settings().setAttribute(
+            QWebEngineSettings.LocalContentCanAccessRemoteUrls, True)
+        self.view.loadFinished.connect(self.restore_scroll)
+
+        self.toc = QTreeWidget()
+        self.toc.setHeaderLabel("Contents")
+        self.toc.setMouseTracking(True)
+        self.toc.itemClicked.connect(self.jump)
+
+        def glass(child, margin):
+            frame = QFrame(objectName="glass")
+            layout = QVBoxLayout(frame)
+            layout.setContentsMargins(margin, margin, margin, margin)
+            layout.addWidget(child)
+            return frame
+
+        self.side = glass(self.toc, 8)
+        split = QSplitter()
+        split.setHandleWidth(10)
+        split.addWidget(self.side)
+        split.addWidget(glass(self.view, 8))
+        split.setStretchFactor(1, 1)
+        split.setSizes([240, 860])
+
+        central = QWidget()
+        self.column = QVBoxLayout(central)
+        self.column.setContentsMargins(12, 12, 12, 4)
+        self.column.setSpacing(10)
+        self.column.addWidget(split, 1)
+        self.setCentralWidget(central)
+
+        # Editors often save by replacing the file, so watch and debounce.
+        self.watcher = QFileSystemWatcher(self)
+        self.reload_timer = QTimer(self, singleShot=True, interval=250)
+        self.reload_timer.timeout.connect(lambda: self.render(keep_scroll=True))
+        self.watcher.fileChanged.connect(lambda _: self.reload_timer.start())
+
+        self.build_toolbar()
+        self.setAcceptDrops(True)
+        self.resize(1100, 760)
+        self.setWindowTitle("MD Viewer")
+        self.apply_theme()
+        self.render()
+
+    def build_toolbar(self):
+        self.bar = QFrame(objectName="glass")
+        row = QHBoxLayout(self.bar)
+        row.setContentsMargins(8, 6, 8, 6)
+        row.setSpacing(4)
+        self.buttons = []
+
+        # Actions live on the window, so shortcuts work while the bar is hidden.
+        def shortcut(key, slot):
+            a = QAction(self)
+            a.setShortcut(QKeySequence(key))
+            a.triggered.connect(lambda _=False: slot())
+            self.addAction(a)
+
+        def button(name, key, slot):
+            shortcut(key, slot)
+            b = GlassButton(name)
+            b.setToolTip(f"{name} ({key})")
+            b.clicked.connect(lambda _=False: slot())
+            row.addWidget(b)
+            self.buttons.append(b)
+
+        button("Open", "Ctrl+O", self.choose_file)
+        button("Sidebar", "Ctrl+S", lambda: self.side.setVisible(self.side.isHidden()))
+        button("Theme", "Ctrl+T", self.toggle_theme)
+        button("Zoom out", "Ctrl+-", lambda: self.zoom(-0.1))
+        button("Zoom in", "Ctrl+=", lambda: self.zoom(0.1))
+        button("Reset", "Ctrl+0", lambda: self.view.setZoomFactor(1.0))
+        row.addStretch()
+        self.search = QLineEdit(placeholderText="Find in page (Ctrl+F)")
+        self.search.setFixedWidth(220)
+        self.search.textChanged.connect(self.view.findText)
+        self.search.returnPressed.connect(lambda: self.view.findText(self.search.text()))
+        row.addWidget(self.search)
+        button("Hide bar", "Ctrl+H", self.toggle_bar)
+        shortcut("Ctrl+F", self.focus_search)
+        self.column.insertWidget(0, self.bar)
+
+    def toggle_bar(self):
+        show = self.bar.isHidden()
+        self.bar.setVisible(show)
+        if not show:
+            self.view.setFocus()
+            self.statusBar().showMessage("Top bar hidden. Press Ctrl+H to show it.", 4000)
+
+    def focus_search(self):
+        self.bar.show()
+        self.search.setFocus()
+
+    def paintEvent(self, event):
+        t = THEMES[self.theme]
+        p = QPainter(self)
+        base = QLinearGradient(0, 0, self.width(), self.height())
+        base.setColorAt(0, QColor(t["bg"]))
+        base.setColorAt(1, QColor(t["panel"]))
+        p.fillRect(self.rect(), base)
+        for x, y, color in t["blobs"]:
+            glow = QRadialGradient(x * self.width(), y * self.height(), 0.55 * self.width())
+            inner, outer = QColor(color), QColor(color)
+            inner.setAlpha(125)
+            outer.setAlpha(0)
+            glow.setColorAt(0, inner)
+            glow.setColorAt(1, outer)
+            p.fillRect(self.rect(), glow)
+
+    def choose_file(self):
+        start = str(self.path.parent) if self.path else str(Path.home())
+        name, _ = QFileDialog.getOpenFileName(
+            self, "Open Markdown", start, "Markdown (*.md *.markdown *.mdown *.mkd)",
+            options=QFileDialog.DontUseNativeDialog)
+        if name:
+            self.open_file(name)
+
+    def open_file(self, name):
+        path = Path(name).expanduser().resolve()
+        if path.suffix.lower() not in EXTENSIONS or not path.is_file():
+            QMessageBox.warning(self, "MD Viewer", f"Not a Markdown file:\n{path}")
+            return
+        if self.watcher.files():
+            self.watcher.removePaths(self.watcher.files())
+        self.path = path
+        self.setWindowTitle(f"{path.name} - MD Viewer")
+        self.statusBar().showMessage(str(path))
+        self.render()
+
+    def render(self, keep_scroll=False):
+        self.scroll_to = self.view.page().scrollPosition().y() if keep_scroll else 0
+        self.toc.clear()
+        if self.path is None:
+            body = ""
+        else:
+            try:
+                text = self.path.read_text(encoding="utf-8-sig", errors="replace")
+            except OSError as e:
+                self.statusBar().showMessage(f"Cannot read file: {e}")
+                return
+            if str(self.path) not in self.watcher.files():
+                self.watcher.addPath(str(self.path))
+            env = {}
+            tokens = self.parser.parse(text, env)
+            self.fill_toc(tokens)
+            body = absolutize(self.parser.renderer.render(tokens, self.parser.options, env),
+                              self.path.parent)
+        self.page_file.write_text(build_page(body, self.theme), encoding="utf-8")
+        if self.view.url().toLocalFile() == self.page_url.toLocalFile():
+            self.view.setUrl(self.page_url)
+            self.view.reload()
+        else:
+            self.view.load(self.page_url)
+
+    def fill_toc(self, tokens):
+        stack = []  # (level, item)
+        for i, tok in enumerate(tokens):
+            if tok.type != "heading_open":
+                continue
+            level = int(tok.tag[1])
+            title = "".join(c.content for c in tokens[i + 1].children
+                            if c.type in ("text", "code_inline"))
+            item = QTreeWidgetItem([title])
+            item.setData(0, Qt.UserRole, tok.attrGet("id"))
+            while stack and stack[-1][0] >= level:
+                stack.pop()
+            if stack:
+                stack[-1][1].addChild(item)
+            else:
+                self.toc.addTopLevelItem(item)
+            stack.append((level, item))
+        self.toc.expandAll()
+
+    def jump(self, item):
+        url = QUrl(self.page_url)
+        url.setFragment(item.data(0, Qt.UserRole))
+        self.view.setUrl(url)
+
+    def restore_scroll(self, ok):
+        if ok and self.scroll_to:
+            self.view.page().runJavaScript(f"window.scrollTo(0, {self.scroll_to});")
+
+    def zoom(self, step):
+        self.view.setZoomFactor(min(3.0, max(0.5, self.view.zoomFactor() + step)))
+
+    def toggle_theme(self):
+        self.theme = "light" if self.theme == "dark" else "dark"
+        self.apply_theme()
+        self.render(keep_scroll=True)
+
+    def apply_theme(self):
+        t = THEMES[self.theme]
+        pal = QPalette()
+        for role, key in ((QPalette.Window, "panel"), (QPalette.Base, "bg"),
+                          (QPalette.Button, "panel"), (QPalette.WindowText, "fg"),
+                          (QPalette.Text, "fg"), (QPalette.ButtonText, "fg"),
+                          (QPalette.PlaceholderText, "muted"), (QPalette.Highlight, "link")):
+            pal.setColor(role, QColor(t[key]))
+        QApplication.instance().setPalette(pal)
+        QApplication.instance().setStyleSheet(stylesheet(t))
+        for b in self.buttons:
+            b.recolor(t["fg"], t["accent"])
+        self.update()
+
+    def dragEnterEvent(self, event):
+        if any(Path(u.toLocalFile()).suffix.lower() in EXTENSIONS
+               for u in event.mimeData().urls()):
+            event.acceptProposedAction()
+
+    def dropEvent(self, event):
+        for u in event.mimeData().urls():
+            if Path(u.toLocalFile()).suffix.lower() in EXTENSIONS:
+                self.open_file(u.toLocalFile())
+                break
+
+
+def install():
+    """Register as the default Markdown app for the current Linux user."""
+    apps = Path.home() / ".local/share/applications"
+    apps.mkdir(parents=True, exist_ok=True)
+
+    def q(s):
+        s = re.sub(r'(["`$\\])', r"\\\1", str(s))
+        return '"' + s.replace("\\", "\\\\").replace("%", "%%") + '"'
+
+    (apps / "mdviewer.desktop").write_text(
+        "[Desktop Entry]\nType=Application\nName=MD Viewer\n"
+        f"Exec={q(sys.executable)} {q(Path(__file__).resolve())} %f\n"
+        "MimeType=text/markdown;text/x-markdown;\n"
+        f"Icon={APP_ICON}\nStartupWMClass=mdviewer\nTerminal=false\nCategories=Utility;Viewer;\n",
+        encoding="utf-8")
+    if shutil.which("xdg-mime"):
+        for mime in ("text/markdown", "text/x-markdown"):
+            subprocess.run(["xdg-mime", "default", "mdviewer.desktop", mime], check=False)
+    if shutil.which("update-desktop-database"):
+        subprocess.run(["update-desktop-database", str(apps)], check=False)
+    print("Installed. Double-click any .md file to open it.")
+
+
+def main():
+    if "--install" in sys.argv:
+        install()
+        return
+    app = QApplication(sys.argv)
+    app.setStyle("Fusion")
+    app.setApplicationName("MD Viewer")
+    app.setDesktopFileName("mdviewer")
+    app.setWindowIcon(QIcon(str(APP_ICON)))
+    window = Viewer()
+    window.show()
+    args = app.arguments()[1:]
+    if args:
+        window.open_file(args[0])
+    sys.exit(app.exec())
+
+
+if __name__ == "__main__":
+    main()
+MDVIEWER_PY
+
+cat > "$DEST/mdviewer.svg" <<'MDVIEWER_SVG'
+<svg xmlns="http://www.w3.org/2000/svg" width="256" height="256" viewBox="0 0 256 256">
+  <rect x="8" y="8" width="240" height="240" rx="58" fill="#000"/>
+  <rect x="8" y="8" width="240" height="240" rx="58" fill="none" stroke="#8be9fd" stroke-opacity=".45" stroke-width="4"/>
+  <g fill="none" stroke="#fff" stroke-width="18" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M48 168V90l34 40 34-40v78"/>
+    <path d="M178 88v76M148 138l30 30 30-30" stroke="#8be9fd"/>
+  </g>
+</svg>
+MDVIEWER_SVG
+
+PY=/usr/bin/python
+if [[ $USE_VENV -eq 1 ]]; then
+  python3 -m venv "$DEST/.venv"
+  "$DEST/.venv/bin/pip" install --upgrade $PIP_PKGS
+  PY="$DEST/.venv/bin/python"
+fi
+"$PY" "$DEST/mdviewer.py" --install
+
+# refresh KDE's app and icon cache
+rm -f "$HOME/.cache/icon-cache.kcache"
+if command -v kbuildsycoca6 >/dev/null; then kbuildsycoca6 --noincremental >/dev/null 2>&1 || true; fi
+
+echo "Done: full black build installed in $DEST"

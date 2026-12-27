@@ -1,0 +1,5 @@
+PySide6>=6.7,<7
+markdown-it-py>=3,<5
+mdit-py-plugins>=0.4,<1
+Pygments>=2.17,<3
+PyInstaller>=6.10,<7
