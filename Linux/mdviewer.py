@@ -27,14 +27,15 @@ from pygments import highlight
 from pygments.formatters import HtmlFormatter
 from pygments.lexers import TextLexer, get_lexer_by_name
 from pygments.util import ClassNotFound
-from PySide6.QtCore import QByteArray, QFileSystemWatcher, QSize, Qt, QTimer, QUrl
+from PySide6.QtCore import (QByteArray, QEasingCurve, QFileSystemWatcher, QSize, Qt, QTimer,
+                            QUrl, QVariantAnimation)
 from PySide6.QtGui import (QAction, QColor, QDesktopServices, QIcon, QKeySequence,
                            QLinearGradient, QPainter, QPalette, QPixmap, QRadialGradient)
 from PySide6.QtWebEngineCore import (QWebEnginePage, QWebEngineScript,
                                      QWebEngineSettings)
 from PySide6.QtWebEngineWidgets import QWebEngineView
 from PySide6.QtWidgets import (QApplication, QFileDialog, QFrame, QHBoxLayout, QLineEdit,
-                               QMainWindow, QMessageBox, QSplitter, QToolButton,
+                               QMainWindow, QMessageBox, QSplitter, QToolButton, QToolTip,
                                QTreeWidget, QTreeWidgetItem, QVBoxLayout, QWidget)
 
 APP_ICON = Path(__file__).resolve().with_name("mdviewer.svg")
@@ -45,11 +46,13 @@ THEMES = {
                  accent="#8be9fd", panel="#000000", style="github-dark",
                  glass="#000000", edge="rgba(255,255,255,38)",
                  shine="rgba(255,255,255,38)", hover="rgba(139,233,253,46)",
+                 sheen="#000000",
                  blobs=()),
     "light": dict(bg="#e9eefb", fg="#1b2033", muted="#545d78", link="#0a63c9",
                   accent="#6a2fd0", panel="#f4f6fd", style="default",
                   glass="rgba(255,255,255,120)", edge="rgba(255,255,255,190)",
                   shine="rgba(255,255,255,255)", hover="rgba(106,47,208,36)",
+                  sheen="rgba(255,255,255,190)",
                   blobs=((0.12, 0.15, "#b3a1ff"), (0.88, 0.22, "#8fe3f5"),
                          (0.55, 0.95, "#ffb3d6"))),
 }
@@ -82,7 +85,8 @@ class GlassButton(QToolButton):
         self.name = name
         self.colors = ("#ffffff", "#ffffff")
         self.setText(name)
-        self.setToolButtonStyle(Qt.ToolButtonTextBesideIcon)
+        self.setAccessibleName(name)
+        self.setToolButtonStyle(Qt.ToolButtonIconOnly)
         self.setIconSize(QSize(18, 18))
         self.setCursor(Qt.PointingHandCursor)
         self.setFocusPolicy(Qt.NoFocus)
@@ -93,15 +97,19 @@ class GlassButton(QToolButton):
 
     def enterEvent(self, event):
         self.setIcon(icon(self.name, self.colors[1]))
+        # Show the label at once, just under the button.
+        below = self.mapToGlobal(self.rect().bottomLeft())
+        QToolTip.showText(below, self.toolTip(), self)
         super().enterEvent(event)
 
     def leaveEvent(self, event):
         self.setIcon(icon(self.name, self.colors[0]))
+        QToolTip.hideText()
         super().leaveEvent(event)
 
 
 def stylesheet(t):
-    top = t["glass"] if t["bg"] == "#000000" else t["edge"]
+    top = t["sheen"]
     glass = (f"background: qlineargradient(x1:0,y1:0,x2:0,y2:1, stop:0 {top},"
              f" stop:0.18 {t['glass']}, stop:1 {t['glass']});"
              f" border: 1px solid {t['edge']}; border-top-color: {t['shine']};")
@@ -115,6 +123,7 @@ QToolButton:pressed {{ background: {t['hover']}; }}
 QLineEdit {{ background: {t['glass']}; border: 1px solid {t['edge']};
   border-radius: 14px; padding: 7px 14px; }}
 QLineEdit:hover, QLineEdit:focus {{ border-color: {t['accent']}; }}
+QLineEdit#find {{ background: {t['panel']}; border: 1px solid {t['accent']}; padding: 11px 18px; font-size: 15px; }}
 QTreeWidget {{ background: transparent; border: none; outline: 0; }}
 QTreeWidget::item {{ padding: 5px 6px; border-radius: 9px; }}
 QTreeWidget::item:hover {{ background: {t['hover']}; color: {t['accent']}; }}
@@ -385,6 +394,14 @@ class Viewer(QMainWindow):
         split = QSplitter()
         split.setHandleWidth(10)
         split.addWidget(self.side)
+        self.side.hide()  # Ctrl+S shows it
+        self.side_open = False
+        self.side_width = 240
+        self.side_anim = QVariantAnimation(self)
+        self.side_anim.setDuration(250)
+        self.side_anim.setEasingCurve(QEasingCurve.InOutCubic)
+        self.side_anim.valueChanged.connect(self.side.setFixedWidth)
+        self.side_anim.finished.connect(self.sidebar_done)
         split.addWidget(glass(self.view, 8))
         split.setStretchFactor(1, 1)
         split.setSizes([240, 860])
@@ -434,20 +451,43 @@ class Viewer(QMainWindow):
             self.buttons.append(b)
 
         button("Open", "Ctrl+O", self.choose_file)
-        button("Sidebar", "Ctrl+S", lambda: self.side.setVisible(self.side.isHidden()))
+        button("Sidebar", "Ctrl+S", self.toggle_sidebar)
         button("Theme", "Ctrl+T", self.toggle_theme)
         button("Zoom out", "Ctrl+-", lambda: self.zoom(-0.1))
         button("Zoom in", "Ctrl+=", lambda: self.zoom(0.1))
         button("Reset", "Ctrl+0", lambda: self.view.setZoomFactor(1.0))
         row.addStretch()
-        self.search = QLineEdit(placeholderText="Find in page (Ctrl+F)")
-        self.search.setFixedWidth(220)
+        self.search = QLineEdit(self, placeholderText="Find in page (Esc to close)")
+        self.search.setObjectName("find")
+        self.search.setFixedWidth(420)
+        self.search.hide()
         self.search.textChanged.connect(self.view.findText)
         self.search.returnPressed.connect(lambda: self.view.findText(self.search.text()))
-        row.addWidget(self.search)
         button("Hide bar", "Ctrl+H", self.toggle_bar)
         shortcut("Ctrl+F", self.focus_search)
+        shortcut("Esc", self.close_search)
         self.column.insertWidget(0, self.bar)
+
+    def toggle_sidebar(self):
+        """Slide the sidebar; pressing again halfway simply turns it around."""
+        running = self.side_anim.state() == QVariantAnimation.Running
+        self.side_anim.stop()
+        if self.side_open and not running and self.side.width() > 1:
+            self.side_width = self.side.width()  # remember a dragged width
+        start = 1 if self.side.isHidden() else self.side.width()
+        self.side_open = not self.side_open
+        self.side.setFixedWidth(start)
+        self.side.show()
+        self.side_anim.setStartValue(start)
+        self.side_anim.setEndValue(self.side_width if self.side_open else 1)
+        self.side_anim.start()
+
+    def sidebar_done(self):
+        if not self.side_open:
+            self.side.hide()
+        # Let the splitter handle resize it again.
+        self.side.setMinimumWidth(0)
+        self.side.setMaximumWidth(16777215)
 
     def toggle_bar(self):
         show = self.bar.isHidden()
@@ -457,8 +497,28 @@ class Viewer(QMainWindow):
             self.statusBar().showMessage("Top bar hidden. Press Ctrl+H to show it.", 4000)
 
     def focus_search(self):
-        self.bar.show()
+        self.search.adjustSize()
+        self.center_search()
+        self.search.show()
+        self.search.raise_()
         self.search.setFocus()
+        self.search.selectAll()
+        self.view.findText(self.search.text())
+
+    def close_search(self):
+        if self.search.isHidden():
+            return
+        self.search.hide()
+        self.view.findText("")  # clear the highlights
+        self.view.setFocus()
+
+    def center_search(self):
+        self.search.move((self.width() - self.search.width()) // 2,
+                         (self.height() - self.search.height()) // 2)
+
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        self.center_search()
 
     def paintEvent(self, event):
         t = THEMES[self.theme]
