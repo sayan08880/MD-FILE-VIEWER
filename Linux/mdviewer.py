@@ -943,7 +943,7 @@ def install():
     # GNOME uses this metadata to mark a copied launcher as trusted.
     if shutil.which("gio"):
         subprocess.run(
-            ["gio", " set", str(desktop_shortcut), "metadata::trusted", "true"],
+            ["gio", "set", str(desktop_shortcut), "metadata::trusted", "true"],
             check=False)
 
     if shutil.which("xdg-mime"):
