@@ -7,7 +7,8 @@ APP_DIR="$HOME/.Apps/mdviewer"
 PYTHON=/usr/bin/python
 FILES=(mdviewer.py mdviewer.svg mermaid.min.js katex.min.js)
 PKGS=(python pyside6 qt6-webengine qt6-webchannel qt6-svg
-      python-markdown-it-py python-mdit_py_plugins python-pygments)
+      python-markdown-it-py python-mdit_py_plugins python-pygments
+      python-linkify-it-py python-emoji)
 
 if [[ $EUID -eq 0 ]]; then
     echo "Run this without sudo: bash install.sh" >&2

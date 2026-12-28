@@ -5,8 +5,11 @@ Arch:   bash install.sh               (installs into ~/.Apps/mdviewer)
 Run:    python mdviewer.py [file.md]
 
 Diagrams and math need mermaid.min.js and katex.min.js next to this file.
+Plain-URL links need linkify-it-py; emoji shortcodes need python-emoji.
 """
+import base64
 import html
+import ipaddress
 import json
 import re
 import shutil
@@ -27,6 +30,7 @@ from pygments import highlight
 from pygments.formatters import HtmlFormatter
 from pygments.lexers import TextLexer, get_lexer_by_name
 from pygments.util import ClassNotFound
+from PySide6.QtNetwork import QNetworkAccessManager, QNetworkReply, QNetworkRequest
 from PySide6.QtCore import (QByteArray, QEasingCurve, QFileSystemWatcher, QSize, Qt, QTimer,
                             QUrl, QVariantAnimation)
 from PySide6.QtGui import (QAction, QColor, QDesktopServices, QIcon, QKeySequence,
@@ -37,6 +41,15 @@ from PySide6.QtWebEngineWidgets import QWebEngineView
 from PySide6.QtWidgets import (QApplication, QFileDialog, QFrame, QHBoxLayout, QLineEdit,
                                QMainWindow, QMessageBox, QSplitter, QToolButton, QToolTip,
                                QTreeWidget, QTreeWidgetItem, QVBoxLayout, QWidget)
+
+try:
+    import linkify_it  # noqa: F401  (used by markdown-it)
+except ImportError:
+    linkify_it = None
+try:
+    import emoji
+except ImportError:
+    emoji = None
 
 APP_ICON = Path(__file__).resolve().with_name("mdviewer.svg")
 EXTENSIONS = {".md", ".markdown", ".mdown", ".mkd"}
@@ -255,6 +268,156 @@ def highlight_code(code, lang, _attrs):
     return f'<pre class="code"><code>{body}</code></pre>'
 
 
+# Link previews, video players and other GitHub README extras.
+VIDEO_TYPES = {".mp4": "video/mp4", ".m4v": "video/mp4", ".mov": "video/mp4",
+               ".webm": "video/webm", ".ogv": "video/ogg"}
+IMAGE_TYPES = {".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg",
+               ".gif": "image/gif", ".webp": "image/webp", ".svg": "image/svg+xml",
+               ".bmp": "image/bmp", ".ico": "image/x-icon", ".avif": "image/avif"}
+YOUTUBE = re.compile(r"^https?://(?:www\.|m\.)?(?:youtube\.com/(?:watch\?(?:[^#]*&)?v=|shorts/|embed/|live/)"
+                     r"|youtube-nocookie\.com/embed/|youtu\.be/)([\w-]{11})")
+GITHUB_REPO = re.compile(r"^https?://(?:www\.)?github\.com/([\w.-]+)/([\w.-]+?)(?:\.git)?/?$")
+GITHUB_ASSET = re.compile(r"^https://github\.com/(?:user-attachments/assets/|[\w.-]+/[\w.-]+/assets/\d+/)")
+MAX_PREVIEWS = 20
+PAGE_LIMIT = 1024 * 1024
+
+
+def video_html(url):
+    u = html.escape(url)
+    return (f'<figure class="media"><video controls preload="metadata" '
+            f'controlslist="nofullscreen nodownload" src="{u}"></video>'
+            f'<figcaption><a href="{u}">Open video externally</a></figcaption></figure>\n')
+
+
+def youtube_html(video_id):
+    url = f"https://www.youtube.com/watch?v={video_id}"
+    return (f'<figure class="media"><a class="yt" href="{url}">'
+            f'<img src="https://i.ytimg.com/vi/{video_id}/hqdefault.jpg" alt="YouTube video">'
+            f'<span>&#9654;</span></a><figcaption><a data-preview="{url}" data-kind="youtube" '
+            f'href="{url}">Watch on YouTube</a></figcaption></figure>\n')
+
+
+def card_inner(url, info=None):
+    """Content of a preview card; info is None until the details arrive."""
+    repo = GITHUB_REPO.match(url)
+    info = info or {}
+    title = info.get("title") or ("/".join(repo.groups()) if repo else QUrl(url).host())
+    desc = info.get("desc") or ("GitHub repository" if repo else url)
+    image = info.get("image", "")
+    picture = (f'<img src="{html.escape(image)}" alt="">'
+               if image.startswith(("https://", "http://")) else "")
+    return (f'{picture}<strong>{html.escape(title)}</strong><span>{html.escape(desc[:220])}</span>'
+            f'<small>{html.escape(info.get("meta") or QUrl(url).host())}</small>')
+
+
+def parse_preview(url, kind, data):
+    """Turn a downloaded reply into card fields."""
+    text = data.decode("utf-8", errors="replace")
+    if kind in ("repo", "youtube"):
+        item = json.loads(text)
+        if kind == "youtube":
+            return {"title": item.get("title", "")}
+        parts = [item.get("language"), f"\u2605 {item.get('stargazers_count', 0):,}",
+                 f"Forks {item.get('forks_count', 0):,}"]
+        return {"title": item.get("full_name", ""), "desc": item.get("description") or "No description",
+                "meta": " \u00b7 ".join(p for p in parts if p)}
+    meta = {}
+    for tag in re.findall(r"""<meta\b(?:[^>"']|"[^"]*"|'[^']*')*>""", text, re.I):
+        attrs = {k.lower(): html.unescape(a or b) for k, a, b in
+                 re.findall(r"""([\w:-]+)\s*=\s*(?:"([^"]*)"|'([^']*)')""", tag)}
+        key = (attrs.get("property") or attrs.get("name") or "").lower()
+        if key and attrs.get("content"):
+            meta.setdefault(key, attrs["content"].strip())
+    found = re.search(r"<title[^>]*>([^<]{0,500})", text, re.I)
+    image = meta.get("og:image") or meta.get("twitter:image") or ""
+    return {"title": meta.get("og:title") or (html.unescape(found.group(1)).strip() if found else ""),
+            "desc": meta.get("og:description") or meta.get("description") or "",
+            "image": QUrl(url).resolved(QUrl(image)).toString() if image else ""}
+
+
+def is_public(url):
+    """Never request previews from this machine or the local network."""
+    target = QUrl(url)
+    host = target.host().lower()
+    if target.scheme() not in ("http", "https") or "." not in host and ":" not in host:
+        return False
+    try:
+        return ipaddress.ip_address(host).is_global
+    except ValueError:
+        return not host.endswith((".local", ".localhost", ".lan", ".internal"))
+
+
+def embed(url):
+    """HTML for a URL that sits alone in its paragraph."""
+    if m := YOUTUBE.match(url):
+        return youtube_html(m.group(1))
+    if url.split("?")[0].split("#")[0].lower().endswith(tuple(VIDEO_TYPES)) or GITHUB_ASSET.match(url):
+        return video_html(url)
+    if not url.startswith(("http://", "https://")):
+        return None
+    kind = "repo" if GITHUB_REPO.match(url) else "page"
+    u = html.escape(url)
+    return (f'<p><a class="card" data-preview="{u}" data-kind="{kind}" href="{u}">'
+            f'{card_inner(url)}</a></p>\n')
+
+
+def embeds_rule(state):
+    """Swap bare URLs and video "images" for players, thumbnails and cards."""
+    tokens = state.tokens
+    for i, tok in enumerate(tokens):
+        if tok.type != "inline":
+            continue
+        kids = [c for c in tok.children if not (c.type == "text" and not c.content)]
+        if (len(kids) == 3 and kids[0].type == "link_open"
+                and kids[0].markup in ("linkify", "autolink")
+                and i > 0 and tokens[i - 1].type == "paragraph_open" and not tokens[i - 1].hidden):
+            block = embed(kids[0].attrGet("href"))
+            if block:
+                for wrapper in (tokens[i - 1], tokens[i + 1]):
+                    wrapper.type, wrapper.content = "html_inline", ""
+                tok.children = [Token("html_inline", "", 0, content=block)]
+                continue
+        for n, child in enumerate(tok.children):
+            src = child.attrGet("src") if child.type == "image" else None
+            if src and src.split("?")[0].lower().endswith(tuple(VIDEO_TYPES)):
+                tok.children[n] = Token("html_inline", "", 0, content=video_html(src))
+
+
+def emoji_rule(state):
+    """:rocket: style shortcodes, outside code."""
+    for block in state.tokens:
+        for tok in block.children or []:
+            if tok.type == "text" and ":" in tok.content:
+                tok.content = emoji.emojize(tok.content, language="alias")
+
+
+def fix_raw_html(body):
+    """Give raw <video> tags controls; turn YouTube iframes into thumbnails."""
+    body = re.sub(r"<video(?![^>]*\bcontrols\b)", "<video controls", body)
+
+    def frame(m):
+        found = YOUTUBE.match(html.unescape(m.group(1)))
+        return youtube_html(found.group(1)) if found else m.group(0)
+
+    return re.sub(r'<iframe\b[^>]*?\bsrc="([^"]+)"[^>]*>\s*(?:</iframe>)?', frame, body)
+
+
+def inline_media(body, limit=50 * 1024 * 1024):
+    """Embed local pictures and videos: Qt blocks file:// media while web images are allowed."""
+    def swap(m):
+        path = Path(QUrl(html.unescape(m.group(2))).toLocalFile())
+        mime = {**IMAGE_TYPES, **VIDEO_TYPES}.get(path.suffix.lower())
+        try:
+            if not mime or path.stat().st_size > limit:
+                return m.group(0)
+            data = base64.b64encode(path.read_bytes()).decode()
+        except OSError:
+            return m.group(0)
+        return f'{m.group(1)}"data:{mime};base64,{data}"'
+
+    return re.sub(r'(<(?:img|video|source)\b[^>]*?\b(?:src|poster)=)"(file:[^"]*)"', swap, body)
+
+
 def make_parser():
     md = MarkdownIt("commonmark", {"html": True, "highlight": highlight_code})
     md.enable(["table", "strikethrough"])
@@ -265,6 +428,14 @@ def make_parser():
     # Before "inline", so the [!NOTE] marker is removed before it is parsed.
     md.core.ruler.before("inline", "callouts", callouts_rule)
     md.core.ruler.push("mark", mark_rule)
+    if linkify_it:
+        md.options["linkify"] = True
+        md.enable("linkify")
+        # Only real URLs: otherwise "README.md" would turn into a web link.
+        md.linkify.set({"fuzzy_link": False})
+    md.core.ruler.push("embeds", embeds_rule)
+    if emoji:
+        md.core.ruler.push("emoji", emoji_rule)
     return md
 
 
@@ -290,7 +461,7 @@ def build_page(body, theme):
     # CSP blocks any script hidden inside an untrusted .md file.
     return f"""<!DOCTYPE html><html><head><meta charset="utf-8">
 <meta http-equiv="Content-Security-Policy"
- content="default-src 'none'; img-src file: https: http: data:; style-src 'unsafe-inline'">
+ content="default-src 'none'; img-src file: https: http: data:; media-src data: https: http:; style-src 'unsafe-inline'">
 <style>
 {code_css}
 html {{ background:transparent; color-scheme:{theme}; }}
@@ -319,6 +490,18 @@ tr > :last-child {{ border-right:0; }}
 tbody tr:last-child td {{ border-bottom:0; }}
 th, tr:nth-child(even) td {{ background:{box}; }}
 hr {{ border:0; border-top:2px solid {line}; margin:2em 0; }}
+.media {{ margin:1em 0; }}
+video {{ width:100%; max-height:70vh; border-radius:14px; border:1px solid {line}; }}
+figcaption {{ font-size:13px; color:{t['muted']}; }}
+.yt {{ position:relative; display:inline-block; max-width:100%; }}
+.yt img {{ display:block; width:480px; }}
+.yt span {{ position:absolute; inset:0; margin:auto; width:68px; height:48px; line-height:48px;
+ text-align:center; color:#fff; background:rgba(0,0,0,.75); border-radius:14px; font-size:22px; }}
+.card {{ display:flow-root; border:1px solid {line}; border-radius:16px; padding:14px 18px; }}
+.card:hover {{ border-color:{t['accent']}; text-decoration:none; }}
+.card img {{ float:right; width:150px; height:84px; object-fit:cover; margin-left:14px; }}
+.card strong, .card span, .card small {{ display:block; }}
+.card span {{ color:{t['fg']}; }} .card small {{ color:{t['muted']}; margin-top:6px; }}
 .task-list-item {{ list-style:none; }}
 .task-list-item input {{ margin:0 .5em 0 -1.4em; }}
 pre.mermaid.drawn {{ background:transparent; text-align:center; }}
@@ -347,6 +530,8 @@ class Page(QWebEnginePage):
         if nav_type == QWebEnginePage.NavigationTypeLinkClicked:
             if url.scheme() in ("http", "https", "mailto"):
                 QDesktopServices.openUrl(url)
+            elif url.isLocalFile() and Path(url.toLocalFile()).suffix.lower() in VIDEO_TYPES:
+                QDesktopServices.openUrl(url)  # system video player
             elif url.isLocalFile() and Path(url.toLocalFile()).suffix.lower() in EXTENSIONS:
                 path = url.toLocalFile()
                 QTimer.singleShot(0, lambda: self.window_.open_file(path))
@@ -366,6 +551,9 @@ class Viewer(QMainWindow):
         self.page_url = QUrl.fromLocalFile(str(self.page_file))
         self.scroll_to = 0
         self.libraries, self.missing = load_libraries()
+        self.net = QNetworkAccessManager(self)
+        self.previews = {}  # URL -> card fields (None while loading)
+        self.wanted = []    # (URL, kind) of the cards in the open file
 
         self.view = QWebEngineView()
         self.view.setPage(Page(self))
@@ -577,8 +765,12 @@ class Viewer(QMainWindow):
             env = {}
             tokens = self.parser.parse(text, env)
             self.fill_toc(tokens)
-            body = absolutize(self.parser.renderer.render(tokens, self.parser.options, env),
-                              self.path.parent)
+            body = self.parser.renderer.render(tokens, self.parser.options, env)
+            body = inline_media(absolutize(fix_raw_html(body), self.path.parent))
+        found = re.findall(r'data-preview="([^"]*)" data-kind="(\w+)"', body)
+        self.wanted = list(dict.fromkeys((html.unescape(u), k) for u, k in found))[:MAX_PREVIEWS]
+        for url, kind in self.wanted:
+            self.fetch_preview(url, kind)
         self.page_file.write_text(build_page(body, self.theme), encoding="utf-8")
         if self.view.url().toLocalFile() == self.page_url.toLocalFile():
             self.view.setUrl(self.page_url)
@@ -610,10 +802,62 @@ class Viewer(QMainWindow):
         url.setFragment(item.data(0, Qt.UserRole))
         self.view.setUrl(url)
 
+    def fetch_preview(self, url, kind):
+        if url in self.previews or not is_public(url):
+            return
+        self.previews[url] = None
+        source = QUrl(url)
+        if kind == "repo":
+            source = QUrl("https://api.github.com/repos/" + "/".join(GITHUB_REPO.match(url).groups()))
+        elif kind == "youtube":
+            source = QUrl("https://www.youtube.com/oembed?format=json&url="
+                          + bytes(QUrl.toPercentEncoding(url)).decode())
+        request = QNetworkRequest(source)
+        request.setRawHeader(b"User-Agent", b"MDViewer")
+        request.setTransferTimeout(10000)
+        reply = self.net.get(request)
+        buffer = bytearray()
+
+        def read():
+            buffer.extend(bytes(reply.readAll()))
+            if len(buffer) > PAGE_LIMIT:
+                reply.abort()  # the tags we need are near the top
+
+        reply.readyRead.connect(read)
+        reply.finished.connect(lambda: self.got_preview(url, kind, reply, buffer))
+
+    def got_preview(self, url, kind, reply, buffer):
+        try:
+            if reply.error() != QNetworkReply.NoError and len(buffer) <= PAGE_LIMIT:
+                raise ValueError(reply.errorString())
+            self.previews[url] = parse_preview(url, kind, bytes(buffer))
+            self.fill_card(url, kind)
+        except (ValueError, AttributeError, TypeError):
+            self.previews.pop(url, None)  # offline or refused: keep the plain card
+        finally:
+            reply.deleteLater()
+
+    def fill_card(self, url, kind):
+        info = self.previews.get(url)
+        if not info:
+            return
+        if kind == "youtube":
+            if not info.get("title"):
+                return
+            content = html.escape(info["title"])
+        else:
+            content = card_inner(url, info)
+        self.view.page().runJavaScript(
+            "for (const e of document.querySelectorAll('[data-preview]')) "
+            f"if (e.dataset.preview === {json.dumps(url)}) e.innerHTML = {json.dumps(content)};",
+            QWebEngineScript.ApplicationWorld)
+
     def restore_scroll(self, ok):
         """After a load: draw diagrams and math, then return to the old position."""
         if not ok:
             return
+        for url, kind in self.wanted:
+            self.fill_card(url, kind)
         page, world = self.view.page(), QWebEngineScript.ApplicationWorld
         # The libraries are large, so send them only if this document needs them.
         check = 'document.querySelector("pre.mermaid, .math") !== null && !window.enhanceReady'
