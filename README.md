@@ -228,7 +228,7 @@ cd MD-FILE-VIEWER
 bash Linux/install.sh
 ```
 
-The installer uses the detected system package manager for Python prerequisites and creates an isolated environment at `~/.Apps/mdviewer/.venv` for application dependencies. See the [Linux installation guide](Linux/README.md#install-on-linux) for details.
+The installer uses the detected system package manager for Python prerequisites and creates an isolated environment at `~/.Apps/mdviewer/.venv` for application dependencies. It also creates an `MD Viewer.desktop` shortcut in your configured Desktop folder and registers the app in the application menu, both using the bundled SVG icon. See the [Linux installation guide](Linux/README.md#install-on-linux) for details.
 
 Launch from the application menu, or run:
 
