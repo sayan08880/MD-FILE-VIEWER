@@ -210,15 +210,15 @@ Linux V2 is the most feature-rich desktop implementation in this repository. It 
 - Emoji shortcodes when the optional emoji package is installed.
 - Improved local image and video resource handling. The source applies a 50 MB threshold for local media embedding.
 
-### Linux installation — Arch Linux and Arch-based distributions
+### Linux installation — automatic distribution detection
 
-The supplied installer uses `pacman`. It is **not** a universal installer for Ubuntu, Debian or Fedora.
+The Linux V2 installer reads `/etc/os-release` and supports three package-manager families:
 
-First install/update system packages:
-
-```bash
-sudo pacman -Syu
-```
+| Linux family | Package manager | Examples |
+|---|---|---|
+| Debian-based | APT | Debian, Ubuntu, Linux Mint, Pop!_OS |
+| Red Hat-based | DNF (YUM fallback) | Fedora, RHEL, Rocky Linux, AlmaLinux |
+| Arch-based | Pacman | Arch, Manjaro, EndeavourOS |
 
 Clone the repository and run the installer as your normal user (not with sudo):
 
@@ -228,18 +228,18 @@ cd MD-FILE-VIEWER
 bash Linux/install.sh
 ```
 
-The installer checks for required files and packages, installs missing dependencies through pacman, copies the runtime files into `~/.Apps/mdviewer` and registers the desktop application entry.
+The installer uses the detected system package manager for Python prerequisites and creates an isolated environment at `~/.Apps/mdviewer/.venv` for application dependencies. See the [Linux installation guide](Linux/README.md#install-on-linux) for details.
 
 Launch from the application menu, or run:
 
 ```bash
-python ~/.Apps/mdviewer/mdviewer.py
+~/.Apps/mdviewer/.venv/bin/python ~/.Apps/mdviewer/mdviewer.py
 ```
 
 Open a specific file:
 
 ```bash
-python ~/.Apps/mdviewer/mdviewer.py ~/Documents/notes.md
+~/.Apps/mdviewer/.venv/bin/python ~/.Apps/mdviewer/mdviewer.py ~/Documents/notes.md
 ```
 
 ### Run Linux directly from the repository
@@ -581,7 +581,7 @@ MD-FILE-VIEWER/
 │   ├── mdviewer.svg           # Linux app icon
 │   ├── mermaid.min.js         # Local Mermaid library
 │   ├── katex.min.js           # Local KaTeX library
-│   ├── install.sh             # Arch Linux installer
+│   ├── install.sh             # APT / DNF / Pacman auto-detecting installer
 │   ├── uninstall.sh           # Linux uninstaller
 │   └── README.md              # Linux guide
 ├── Windows/
@@ -614,7 +614,7 @@ MD-FILE-VIEWER/
 | YouTube video does not play inside the app | Android | Try opening the video destination in an external browser. |
 | Installer says a file is missing | Linux | Clone/download the complete repository and keep the Linux runtime files together. |
 | Linux installer rejects sudo | Linux | Run `bash Linux/install.sh` as your normal user. |
-| pacman cannot find a package | Linux | Update package databases with `sudo pacman -Syu`, then retry. |
+| Linux package manager cannot find a package | Linux | Refresh APT, DNF or Pacman metadata for your distribution, then retry. |
 | Mermaid appears as code | Linux | Confirm `Linux/mermaid.min.js` is present beside `mdviewer.py`. |
 | Math is not rendered | Linux | Confirm `Linux/katex.min.js` is present and use supported dollar-delimited syntax. |
 | Python was not found | Windows | Install Python 3 and enable Add Python to PATH. |
