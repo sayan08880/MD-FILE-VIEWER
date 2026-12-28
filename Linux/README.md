@@ -10,7 +10,7 @@ A clean, view-only Markdown reader built with Python, PySide6 and Qt WebEngine. 
 - [V2 features](#v2-features)
 - [Architecture](#architecture)
 - [Requirements](#requirements)
-- [Install on Arch Linux](#install-on-arch-linux)
+- [Install on Linux](#install-on-linux)
 - [Run from source](#run-from-source)
 - [Keyboard shortcuts](#keyboard-shortcuts)
 - [Project structure](#project-structure)
@@ -35,7 +35,7 @@ V1 introduced the core desktop Markdown reader. V2 retains the reading workflow 
 | GitHub | Normal links | Repository preview cards |
 | Find | Toolbar search field | Centered find overlay and Escape-to-close |
 | Sidebar | Table of contents | Animated, resizable sidebar |
-| Installation | Run the Python source; register a desktop entry | Dedicated Arch installer and uninstaller |
+| Installation | Run the Python source; register a desktop entry | Cross-distribution installer and uninstaller |
 
 ### V1 — core reader
 
@@ -177,43 +177,30 @@ flowchart TD
 
 ## Requirements
 
-The supplied V2 installer targets **Arch Linux and Arch-based distributions** using `pacman`. It checks for these packages:
+A graphical desktop session and an internet connection for the first installation are required. The installer detects the distribution from `/etc/os-release`, installs system-level Python prerequisites with the matching package manager, and installs MD Viewer libraries in an isolated virtual environment.
 
-- `python`
-- `pyside6`
-- `qt6-webengine`
-- `qt6-webchannel`
-- `qt6-svg`
-- `python-markdown-it-py`
-- `python-mdit_py_plugins`
-- `python-pygments`
-- `python-linkify-it-py`
-- `python-emoji`
+| Linux family | Package manager | System prerequisites |
+|---|---|---|
+| Debian-based (Debian, Ubuntu, Linux Mint, Pop!_OS) | APT | `python3`, `python3-venv`, `python3-pip` |
+| Red Hat-based (Fedora, RHEL, Rocky Linux, AlmaLinux) | DNF (YUM fallback) | `python3`, `python3-pip` |
+| Arch-based (Arch, Manjaro, EndeavourOS) | Pacman | `python`, `python-pip` |
 
-A graphical desktop session is required.
-
-> **Important:** `Linux/install.sh` uses pacman. It is an Arch Linux installer, not an Ubuntu, Debian or Fedora installer.
+PySide6, markdown-it-py, mdit-py-plugins, Pygments, linkify-it-py and emoji are installed inside `~/.Apps/mdviewer/.venv`. This avoids conflicts with system-managed Python packages.
 
 ---
 
-## Install on Arch Linux
+## Install on Linux
 
-### 1. Update the system
-
-```bash
-sudo pacman -Syu
-```
-
-### 2. Download the repository
+### 1. Download the repository
 
 ```bash
 git clone https://github.com/sayan08880/MD-FILE-VIEWER.git
 cd MD-FILE-VIEWER
 ```
 
-### 3. Run the installer
+### 2. Run the installer
 
-Run as your normal user — **do not use sudo before the script**. The installer requests sudo only when it needs to install missing packages.
+Run as your normal user — **do not run the script with sudo**. It detects your distribution and requests sudo only for system package installation.
 
 ```bash
 bash Linux/install.sh
@@ -221,25 +208,25 @@ bash Linux/install.sh
 
 The installer:
 
-1. Checks that the application source, icon and JavaScript libraries exist.
-2. Checks which required Arch packages are missing.
-3. Installs missing packages using pacman.
-4. Copies the runtime files into `~/.Apps/mdviewer`.
-5. Registers MD Viewer in the desktop application menu.
-6. Registers Markdown MIME types when the desktop utilities are available.
+1. Reads `/etc/os-release` to identify the Linux distribution.
+2. Selects APT, DNF (or YUM fallback), or Pacman.
+3. Installs Python and virtual-environment prerequisites.
+4. Copies the application and local JavaScript libraries into `~/.Apps/mdviewer`.
+5. Creates an isolated Python environment at `~/.Apps/mdviewer/.venv` and installs the required libraries.
+6. Registers MD Viewer in the desktop application menu and Markdown MIME types when supported by desktop utilities.
 
-### 4. Launch the application
+### 3. Launch the application
 
 Open **MD Viewer** from the application menu, or run:
 
 ```bash
-python ~/.Apps/mdviewer/mdviewer.py
+~/.Apps/mdviewer/.venv/bin/python ~/.Apps/mdviewer/mdviewer.py
 ```
 
 Open a file directly:
 
 ```bash
-python ~/.Apps/mdviewer/mdviewer.py ~/Documents/notes.md
+~/.Apps/mdviewer/.venv/bin/~/.Apps/mdviewer/.venv/bin/python ~/.Apps/mdviewer/mdviewer.py ~/Documents/notes.md
 ```
 
 ---
@@ -339,7 +326,7 @@ The desktop entry is stored at:
 |---|---|
 | Installer reports a missing file | Clone the repository or extract the complete package. |
 | Installer says not to use sudo | Run `bash Linux/install.sh` as your normal user. |
-| pacman cannot find a package | Run `sudo pacman -Syu`, then retry. |
+| APT, DNF or Pacman cannot find a package | Refresh your distribution's package metadata, then retry. |
 | Application does not start | Launch it from a terminal and inspect the error output. |
 | Mermaid appears as source code | Check that `mermaid.min.js` is beside `mdviewer.py`. |
 | Math is not rendered | Check that `katex.min.js` is beside `mdviewer.py` and use supported dollar math syntax. |
