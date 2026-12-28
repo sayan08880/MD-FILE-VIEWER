@@ -214,6 +214,7 @@ The installer:
 4. Copies the application and local JavaScript libraries into `~/.Apps/mdviewer`.
 5. Creates an isolated Python environment at `~/.Apps/mdviewer/.venv` and installs the required libraries.
 6. Registers MD Viewer in the desktop application menu and Markdown MIME types when supported by desktop utilities.
+7. Creates an executable `MD Viewer.desktop` shortcut in your configured Desktop folder (or `~/Desktop` as a fallback), using the bundled SVG icon.
 
 ### 3. Launch the application
 
@@ -312,11 +313,13 @@ The installer copies the four runtime files into:
 ~/.Apps/mdviewer/
 ```
 
-The desktop entry is stored at:
+The application-menu entry is stored at:
 
 ```text
 ~/.local/share/applications/mdviewer.desktop
 ```
+
+An additional clickable desktop shortcut is created automatically at the user's configured XDG Desktop folder (normally `~/Desktop/MD Viewer.desktop`). Both entries use the bundled `mdviewer.svg` icon. Some desktop environments may ask you to confirm **Allow Launching** the first time you use the desktop shortcut.
 
 ---
 
@@ -352,7 +355,7 @@ From the repository directory:
 bash Linux/uninstall.sh
 ```
 
-The uninstaller removes the MD Viewer runtime files from `~/.Apps/mdviewer`, removes its desktop entry and refreshes the desktop application database when available.
+The uninstaller removes the MD Viewer runtime files from `~/.Apps/mdviewer`, its application-menu entry and desktop shortcut, then refreshes the desktop application database when available.
 
 **Your Markdown documents are not deleted.** System packages installed for the application are not removed.
 
