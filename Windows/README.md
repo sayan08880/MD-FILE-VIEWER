@@ -124,6 +124,8 @@ def hello():
 
 The Windows and Linux editions share the same general purpose and a similar Qt-based reading interface, but their feature sets are not identical.
 
+**Linux installation compatibility:** Linux V2 has one automatic installer for Debian-based distributions (APT), Red Hat-based distributions (DNF, with YUM fallback), and Arch-based distributions (Pacman). It detects the distribution and keeps Python application dependencies in an isolated virtual environment. See the [Linux installation guide](../Linux/README.md#install-on-linux).
+
 | Capability | Windows edition | Linux V2 edition |
 |---|---|---|
 | Read-only Markdown viewing | Yes | Yes |
