@@ -1,201 +1,401 @@
-# MD Viewer
+# MD Viewer — Linux
 
-A clean, view-only Markdown reader built with Qt (PySide6).  
-Features a black glass-style interface, table of contents sidebar, syntax-highlighted code blocks, tables, task lists, footnotes, and light/dark themes.
+A clean, view-only Markdown reader built with Python, PySide6 and Qt WebEngine. It provides a black glass-style interface, a table-of-contents sidebar, syntax-highlighted code, diagrams, mathematical notation and rich link previews.
 
-**Supported platforms**
+> **Current Linux release: V2.** This guide documents Linux only. Android and Windows instructions are intentionally omitted.
 
-| Platform | Status | How to run |
-|----------|--------|------------|
-| **Android** | Ready APK | Install `Android/MdViewer.apk` |
-| **Linux** | Installer + launcher | `bash Linux/mdviewer-setup.sh` or `bash Linux/start.sh` |
-| **Windows** | Source + batch scripts + CI EXE | `Windows/start.bat` or build portable EXE |
+## Contents
 
----
-
-## Project structure
-
-```
-MD-Viewer/
-├── Android/
-│   └── MdViewer.apk          # Ready-to-install Android package
-├── Linux/
-│   ├── mdviewer-setup.sh     # Full installer (packages + desktop entry)
-│   └── start.sh              # Quick launcher / run-from-source
-├── Windows/
-│   ├── mdviewer.py           # Windows copy of the app
-│   ├── requirements-windows.txt
-│   ├── start.bat             # One-click launcher
-│   ├── build-exe.bat         # Build portable MD Viewer.exe
-│   └── create-desktop-icon.bat
-├── .github/workflows/
-│   └── build-windows-exe.yml # GitHub Actions → portable Windows EXE
-├── mdviewer.py               # Main application source (Linux / shared)
-├── mdviewer.svg              # Application icon
-└── README.md
-```
+- [V1 vs V2](#v1-vs-v2)
+- [V2 features](#v2-features)
+- [Architecture](#architecture)
+- [Requirements](#requirements)
+- [Install on Arch Linux](#install-on-arch-linux)
+- [Run from source](#run-from-source)
+- [Keyboard shortcuts](#keyboard-shortcuts)
+- [Project structure](#project-structure)
+- [Troubleshooting](#troubleshooting)
+- [Uninstall](#uninstall)
 
 ---
 
-## Android
+## V1 vs V2
 
-1. Copy `Android/MdViewer.apk` to your phone (USB, cloud, or download from Releases).
-2. On the phone open the APK.  
-   If installation is blocked, enable **Install from unknown sources** / **Allow from this source** for the file manager or browser you used.
-3. Open **MD Viewer** from the app drawer.
-4. Use the file picker or open a `.md` file with the app.
+V1 introduced the core desktop Markdown reader. V2 retains the reading workflow and significantly expands Markdown rendering, rich content and the Linux installation experience.
 
-No extra setup is required. The APK is self-contained.
+| Area | Linux V1 | Linux V2 |
+|---|---|---|
+| Markdown | CommonMark, tables, strikethrough | Expanded syntax and plugin support |
+| Code | Pygments syntax highlighting | Pygments plus Mermaid code-block rendering |
+| Diagrams | Not included in the original renderer | Mermaid.js |
+| Mathematics | Not included in the original renderer | KaTeX, inline and display math |
+| Markdown extras | Tables, tasks, footnotes, heading anchors | Adds definition lists, dollar math, callouts and highlighted text |
+| URLs | Standard Markdown links | Plain URL detection and rich previews |
+| Media | Standard image rendering | Video handling and YouTube previews |
+| GitHub | Normal links | Repository preview cards |
+| Find | Toolbar search field | Centered find overlay and Escape-to-close |
+| Sidebar | Table of contents | Animated, resizable sidebar |
+| Installation | Run the Python source; register a desktop entry | Dedicated Arch installer and uninstaller |
 
----
+### V1 — core reader
 
-## Linux
+- View Markdown without editing the source file.
+- Render headings, paragraphs, lists, tables and task lists.
+- Highlight fenced code blocks using Pygments.
+- Generate a table of contents from document headings.
+- Switch between dark and light themes.
+- Open a document through the file picker, a command-line argument or drag and drop.
+- Watch the open file and refresh the rendered page when it changes.
 
-### Full install (recommended)
+### V2 — richer rendering
 
-Supported: Arch, Ubuntu/Debian, Fedora (and similar).
+- **Mermaid diagrams:** render fenced `mermaid` blocks as diagrams.
+- **KaTeX:** render inline and display mathematical expressions.
+- **Callouts:** support NOTE, TIP, IMPORTANT, WARNING and CAUTION.
+- **Highlighted text:** support `==highlighted text==`.
+- **Definition lists:** render definition-list syntax.
+- **Link previews:** create cards for supported plain URLs.
+- **GitHub previews:** show repository details.
+- **YouTube previews:** show a video thumbnail and link.
+- **Video support:** render supported video URLs in a player.
+- **URL and emoji enhancements:** use linkify-it-py and python-emoji when installed.
+- **Interface improvements:** animated sidebar, centered find overlay, icon toolbar and improved tooltips.
+- **Safer rendering:** Markdown is displayed under a restrictive Content Security Policy; enhancement code runs in an isolated WebEngine application world.
 
-```bash
-# From the repository root
-bash Linux/mdviewer-setup.sh
-```
-
-What the script does:
-
-- Installs system packages (Python, Qt/WebEngine, Markdown libraries) via the distro package manager where possible.
-- Copies the app into `~/.Apps/mdviewer`.
-- Creates a desktop entry so **MD Viewer** appears in the application menu.
-- Associates `.md` files where possible.
-
-After install you can:
-
-- Launch **MD Viewer** from the menu, or  
-- Open any `.md` file (right-click → Open With → MD Viewer).
-
-### Quick start without full install
-
-```bash
-bash Linux/start.sh [path/to/file.md]
-```
-
-The launcher prefers the installed copy. If none exists it creates a local virtual environment and runs the source.
-
-### Manual run
-
-```bash
-# After full install (Arch)
-python ~/.Apps/mdviewer/mdviewer.py notes.md
-
-# After full install (Ubuntu / Debian / Fedora)
-~/.Apps/mdviewer/.venv/bin/python ~/.Apps/mdviewer/mdviewer.py notes.md
-```
-
-### Uninstall
-
-```bash
-rm -rf ~/.Apps/mdviewer
-rm -f ~/.local/share/applications/mdviewer.desktop
-```
+V2 expects `mermaid.min.js` and `katex.min.js` beside `mdviewer.py`. Keep the complete Linux folder together.
 
 ---
 
-## Windows
+## V2 features
 
-### Option A – Run from source (fastest)
+### Supported document content
 
-1. Install [Python 3](https://www.python.org/downloads/) and tick **Add Python to PATH**.
-2. Double-click `Windows/start.bat`  
-   or open a terminal in the `Windows` folder and run:
+| Feature | Syntax / details |
+|---|---|
+| Headings, paragraphs and lists | Standard Markdown |
+| Tables | Markdown pipe tables |
+| Strikethrough | `~~text~~` |
+| Task lists | `- [ ] Pending`, `- [x] Done` |
+| Footnotes | Footnote plugin |
+| Heading anchors | Generated for navigation |
+| Definition lists | Definition-list plugin |
+| Mathematics | Dollar-delimited math rendered by KaTeX |
+| Diagrams | Mermaid fenced code blocks |
+| Callouts | `> [!NOTE]`, `TIP`, `IMPORTANT`, `WARNING`, `CAUTION` |
+| Highlight | `==important text==` |
+| Code blocks | Pygments syntax highlighting |
+| Link previews | Supported URLs, GitHub repositories and YouTube |
+| Media | Images and supported video formats |
 
-```bat
-start.bat
+### Mermaid example
+
+```mermaid
+flowchart TD
+    A[Open Markdown] --> B[Parse document]
+    B --> C{Content type}
+    C -->|Text or table| D[Render HTML]
+    C -->|Mermaid| E[Draw diagram]
+    C -->|Math| F[Render with KaTeX]
+    D --> G[Qt WebEngine]
+    E --> G
+    F --> G
+    G --> H[Readable document]
 ```
 
-The script installs dependencies the first time and then launches the app. You can also pass a file:
+### Math example
 
-```bat
-start.bat C:\path\to\notes.md
+Inline: `$E = mc^2$`
+
+Block:
+
+```math
+\int_0^1 x^2\,dx = \frac{1}{3}
 ```
 
-### Option B – Create a desktop shortcut
+### Callout examples
 
-```bat
-Windows\create-desktop-icon.bat
+> [!NOTE]
+> This is a note callout.
+
+> [!TIP]
+> Use the table of contents to jump between sections.
+
+> [!WARNING]
+> External link previews require an internet connection and may be unavailable when a website blocks metadata requests.
+
+### Highlight example
+
+This sentence contains ==highlighted text==.
+
+---
+
+## Architecture
+
+The V2 rendering pipeline:
+
+```mermaid
+flowchart TD
+    A[Markdown file] --> B[Python file reader]
+    B --> C[markdown-it-py parser]
+    C --> D{Content}
+    D --> E[Markdown HTML]
+    D --> F[Pygments code highlighting]
+    D --> G[KaTeX math]
+    D --> H[Mermaid diagrams]
+    D --> I[URL and media previews]
+    E --> J[Qt WebEngine]
+    F --> J
+    G --> J
+    H --> J
+    I --> J
+    J --> K[Rendered reader]
+    K --> L[TOC, search, zoom and themes]
 ```
 
-This places an **MD Viewer** shortcut on your Desktop that points to `start.bat`.
+| Component | Responsibility |
+|---|---|
+| PySide6 / Qt Widgets | Main window, toolbar, dialogs and sidebar |
+| Qt WebEngine | Displays rendered HTML |
+| markdown-it-py | Parses Markdown |
+| mdit-py-plugins | Anchors, footnotes, definition lists, math and task lists |
+| Pygments | Syntax highlighting |
+| Mermaid.js | Diagrams |
+| KaTeX | Mathematical notation |
+| Qt Network | Retrieves metadata for supported link previews |
 
-### Option C – Portable EXE (no Python needed)
+### Rendering sequence
 
-**Using GitHub Actions (recommended)**
+1. The user opens a Markdown document.
+2. Python reads it as UTF-8.
+3. markdown-it-py parses the document and enabled plugins process extra syntax.
+4. Pygments prepares highlighted code.
+5. Mermaid and KaTeX render diagrams and math in the WebEngine page.
+6. Qt WebEngine displays the result.
+7. The table of contents provides heading navigation.
 
-1. Push this repository to GitHub.
-2. Go to **Actions** → **Build MD Viewer for Windows** → **Run workflow**.
-3. When the run finishes, download the artifact `MD-Viewer-Windows-Portable`.
-4. Extract it and run `MD Viewer.exe`.
+---
 
-**Local build**
+## Requirements
 
-On a Windows machine with Python installed:
+The supplied V2 installer targets **Arch Linux and Arch-based distributions** using `pacman`. It checks for these packages:
 
-```bat
-cd Windows
-build-exe.bat
+- `python`
+- `pyside6`
+- `qt6-webengine`
+- `qt6-webchannel`
+- `qt6-svg`
+- `python-markdown-it-py`
+- `python-mdit_py_plugins`
+- `python-pygments`
+- `python-linkify-it-py`
+- `python-emoji`
+
+A graphical desktop session is required.
+
+> **Important:** `Linux/install.sh` uses pacman. It is an Arch Linux installer, not an Ubuntu, Debian or Fedora installer.
+
+---
+
+## Install on Arch Linux
+
+### 1. Update the system
+
+```bash
+sudo pacman -Syu
 ```
 
-The EXE appears in `Windows\dist\MD Viewer.exe`. Copy it anywhere.
+### 2. Download the repository
 
-> Note: Windows may show a SmartScreen warning for unsigned builds. Click “More info” → “Run anyway”.
+```bash
+git clone https://github.com/sayan08880/MD-FILE-VIEWER.git
+cd MD-FILE-VIEWER
+```
+
+### 3. Run the installer
+
+Run as your normal user — **do not use sudo before the script**. The installer requests sudo only when it needs to install missing packages.
+
+```bash
+bash Linux/install.sh
+```
+
+The installer:
+
+1. Checks that the application source, icon and JavaScript libraries exist.
+2. Checks which required Arch packages are missing.
+3. Installs missing packages using pacman.
+4. Copies the runtime files into `~/.Apps/mdviewer`.
+5. Registers MD Viewer in the desktop application menu.
+6. Registers Markdown MIME types when the desktop utilities are available.
+
+### 4. Launch the application
+
+Open **MD Viewer** from the application menu, or run:
+
+```bash
+python ~/.Apps/mdviewer/mdviewer.py
+```
+
+Open a file directly:
+
+```bash
+python ~/.Apps/mdviewer/mdviewer.py ~/Documents/notes.md
+```
+
+---
+
+## Run from source
+
+If the dependencies are already installed, run V2 from the repository root:
+
+```bash
+python Linux/mdviewer.py
+```
+
+To open a document:
+
+```bash
+python Linux/mdviewer.py ~/Documents/notes.md
+```
+
+Keep these runtime files together:
+
+```text
+Linux/
+├── mdviewer.py
+├── mdviewer.svg
+├── mermaid.min.js
+└── katex.min.js
+```
+
+The JavaScript files provide Mermaid and KaTeX support. If a library file is missing, its feature cannot be loaded.
+
+---
+
+## Opening Markdown files
+
+Supported extensions:
+
+- `.md`
+- `.markdown`
+- `.mdown`
+- `.mkd`
+
+Open a document using the toolbar, a terminal argument or drag and drop. After installation, the desktop entry registers Markdown MIME types. If another application opens the file by default, use your file manager's **Open With** option to select MD Viewer.
 
 ---
 
 ## Keyboard shortcuts
 
 | Shortcut | Action |
-|----------|--------|
-| `Ctrl+O` | Open file |
-| `Ctrl+H` | Toggle top bar |
-| `Ctrl+S` | Toggle sidebar (table of contents) |
-| `Ctrl+T` | Switch light / dark theme |
-| `Ctrl+F` | Find in page |
-| `Ctrl+=` / `Ctrl+-` | Zoom in / out |
-| `Ctrl+0` | Reset zoom |
-
-You can also drag and drop a `.md` file onto the window.
+|---|---|
+| `Ctrl + O` | Open a Markdown file |
+| `Ctrl + H` | Show or hide the top toolbar |
+| `Ctrl + S` | Show or hide the table of contents |
+| `Ctrl + T` | Switch dark / light theme |
+| `Ctrl + F` | Open find in page |
+| `Esc` | Close find in page |
+| `Ctrl + =` | Zoom in |
+| `Ctrl + -` | Zoom out |
+| `Ctrl + 0` | Reset zoom |
 
 ---
 
-## Building / packaging notes
+## Project structure
 
-- **Android APK** – already provided in `Android/`. Rebuilding the APK requires the original Android project (not included in this release package).
-- **Linux** – `mdviewer-setup.sh` embeds a full copy of the application and creates the desktop entry automatically.
-- **Windows EXE** – produced by PyInstaller either locally (`build-exe.bat`) or via the included GitHub Actions workflow.
+Linux V2 files:
+
+```text
+MD-FILE-VIEWER/
+├── Linux/
+│   ├── mdviewer.py          # V2 Linux application
+│   ├── mdviewer.svg         # Application icon
+│   ├── mermaid.min.js       # Mermaid diagram library
+│   ├── katex.min.js         # KaTeX math library
+│   ├── install.sh           # Arch Linux installer
+│   ├── uninstall.sh         # Linux uninstaller
+│   └── README.md            # Linux documentation
+├── mdviewer.py              # Earlier shared / V1 source
+└── README.md                # Repository overview
+```
+
+The installer copies the four runtime files into:
+
+```text
+~/.Apps/mdviewer/
+```
+
+The desktop entry is stored at:
+
+```text
+~/.local/share/applications/mdviewer.desktop
+```
 
 ---
 
 ## Troubleshooting
 
 | Problem | Solution |
-|---------|----------|
-| Linux: app does not start | Run from a terminal and read the error message. |
-| Linux (Arch): package download 404 | `sudo pacman -Syu` then run the installer again. |
-| Windows: “Python was not found” | Re-install Python and enable “Add to PATH”. |
-| Windows SmartScreen warning | Expected for unsigned portable EXE – choose Run anyway. |
-| Another app opens `.md` files | Right-click a Markdown file → Open with → choose MD Viewer → set as default. |
+|---|---|
+| Installer reports a missing file | Clone the repository or extract the complete package. |
+| Installer says not to use sudo | Run `bash Linux/install.sh` as your normal user. |
+| pacman cannot find a package | Run `sudo pacman -Syu`, then retry. |
+| Application does not start | Launch it from a terminal and inspect the error output. |
+| Mermaid appears as source code | Check that `mermaid.min.js` is beside `mdviewer.py`. |
+| Math is not rendered | Check that `katex.min.js` is beside `mdviewer.py` and use supported dollar math syntax. |
+| Link preview does not appear | Check your internet connection; some sites block metadata requests. |
+| Emoji shortcodes do not convert | Check that `python-emoji` is installed. |
+| Plain URLs are not detected | Check that `python-linkify-it-py` is installed. |
+| Another app opens Markdown files | Choose MD Viewer through the file manager's **Open With** option. |
+| File changes are not visible | Save the document again and allow the file watcher to reload it. |
+
+For diagnostic output:
+
+```bash
+python ~/.Apps/mdviewer/mdviewer.py ~/Documents/notes.md
+```
+
+---
+
+## Uninstall
+
+From the repository directory:
+
+```bash
+bash Linux/uninstall.sh
+```
+
+The uninstaller removes the MD Viewer runtime files from `~/.Apps/mdviewer`, removes its desktop entry and refreshes the desktop application database when available.
+
+**Your Markdown documents are not deleted.** System packages installed for the application are not removed.
+
+---
+
+## Technology stack
+
+| Technology | Purpose |
+|---|---|
+| Python 3 | Application language |
+| PySide6 | Desktop interface |
+| Qt WebEngine | HTML document display |
+| markdown-it-py | Markdown parser |
+| mdit-py-plugins | Markdown extensions |
+| Pygments | Code highlighting |
+| Mermaid.js | Diagram rendering |
+| KaTeX | Math rendering |
+| Qt Network | Link-preview metadata |
+
+Useful documentation:
+
+- [PySide6](https://doc.qt.io/qtforpython/)
+- [Qt WebEngine](https://doc.qt.io/qt-6/qtwebengine-index.html)
+- [markdown-it-py](https://github.com/executablebooks/markdown-it-py)
+- [Pygments](https://pygments.org/)
+- [Mermaid](https://mermaid.js.org/)
+- [KaTeX](https://katex.org/)
 
 ---
 
 ## License
 
-This project is provided as-is for personal and educational use.  
-(Add a formal license file if you publish the repository publicly.)
-
----
-
-## Credits
-
-Built with:
-
-- [PySide6](https://doc.qt.io/qtforpython/) / Qt WebEngine  
-- [markdown-it-py](https://github.com/executablebooks/markdown-it-py) + plugins  
-- [Pygments](https://pygments.org/) for code highlighting  
+This project is provided as-is for personal and educational use. Add a formal license file if you intend to publish it under a specific open-source license.
