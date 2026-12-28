@@ -907,7 +907,7 @@ class Viewer(QMainWindow):
 
 
 def install():
-    """Register as the default Markdown app for the current Linux user."""
+    """Register MD Viewer in the app menu and create a desktop shortcut."""
     apps = Path.home() / ".local/share/applications"
     apps.mkdir(parents=True, exist_ok=True)
 
@@ -915,18 +915,46 @@ def install():
         s = re.sub(r'(["`$\\])', r"\\\1", str(s))
         return '"' + s.replace("\\", "\\\\").replace("%", "%%") + '"'
 
-    (apps / "mdviewer.desktop").write_text(
+    entry = (
         "[Desktop Entry]\nType=Application\nName=MD Viewer\n"
         f"Exec={q(sys.executable)} {q(Path(__file__).resolve())} %f\n"
         "MimeType=text/markdown;text/x-markdown;\n"
-        f"Icon={APP_ICON}\nStartupWMClass=mdviewer\nTerminal=false\nCategories=Utility;Viewer;\n",
-        encoding="utf-8")
+        f"Icon={APP_ICON}\nStartupWMClass=mdviewer\nTerminal=false\nCategories=Utility;Viewer;\n"
+    )
+    menu_entry = apps / "mdviewer.desktop"
+    menu_entry.write_text(entry, encoding="utf-8")
+    menu_entry.chmod(0o755)
+
+    # Respect the user's configured XDG desktop folder (which may not be ~/Desktop).
+    desktop_dir = None
+    if shutil.which("xdg-user-dir"):
+        result = subprocess.run(
+            ["xdg-user-dir", "DESKTOP"], capture_output=True, text=True, check=False)
+        if result.returncode == 0 and result.stdout.strip():
+            desktop_dir = Path(result.stdout.strip()).expanduser()
+    if desktop_dir is None:
+        desktop_dir = Path.home() / "Desktop"
+
+    desktop_dir.mkdir(parents=True, exist_ok=True)
+    desktop_shortcut = desktop_dir / "MD Viewer.desktop"
+    desktop_shortcut.write_text(entry, encoding="utf-8")
+    desktop_shortcut.chmod(0o755)
+
+    # GNOME uses this metadata to mark a copied launcher as trusted.
+    if shutil.which("gio"):
+        subprocess.run(
+            ["gio", " set", str(desktop_shortcut), "metadata::trusted", "true"],
+            check=False)
+
     if shutil.which("xdg-mime"):
         for mime in ("text/markdown", "text/x-markdown"):
             subprocess.run(["xdg-mime", "default", "mdviewer.desktop", mime], check=False)
     if shutil.which("update-desktop-database"):
         subprocess.run(["update-desktop-database", str(apps)], check=False)
-    print("Installed. Double-click any .md file to open it.")
+
+    print(f"Installed application menu entry: {menu_entry}")
+    print(f"Created desktop shortcut: {desktop_shortcut}")
+    print("If your desktop asks, choose 'Allow Launching' for the shortcut.")
 
 
 def main():
