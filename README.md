@@ -82,8 +82,9 @@ This table describes the current implementations and documentation in this repos
 | HTML5 video | Basic | Yes | Supported media | Supported video URLs | Not documented as a feature |
 | Drag and drop | — | — | Yes | Yes | Yes |
 | Automatic reload after disk changes | — | — | Yes | Yes | No |
-| Gemini AI chat | — | — | Yes (Gemini API) | No | No |
-| RAG over open Markdown | — | — | Yes (hybrid retrieval) | No | No |
+| Online AI chat (Google Gemini) | — | — | Yes | Yes | No |
+| Local AI chat (Ollama) | — | — | Yes | Yes | No |
+| RAG over open Markdown | — | — | Yes (keyword + optional embeddings) | Yes (keyword + optional embeddings) | No |
 | Read-only | Yes | Yes | Yes | Yes | Yes |
 
 A dash means the feature is not listed as part of that edition's documented feature set. It does not necessarily mean the underlying platform could never support it.
@@ -178,7 +179,7 @@ flowchart TD
 
 <sub><b>Linux V2 · Python · PySide6 · Qt WebEngine</b></sub>
 
-Linux V2 is the most feature-rich desktop implementation in this repository. It includes a black glass-style interface, a resizable table-of-contents sidebar, document search, rich Markdown extensions, locally bundled diagram/math libraries, and optional Google Gemini AI chat with RAG. Gemini integration is Linux-only; it is not included in the Android, Windows or Web editions.
+Linux V2 is a feature-rich desktop implementation with a black glass-style interface, a resizable table-of-contents sidebar, document search, rich Markdown extensions, locally bundled diagram/math libraries, and an optional AI chat panel. Both Linux V2 and Windows V2 support **online Google Gemini** and **local Ollama** chat, with RAG over the open Markdown document. Android and Web do not currently include this AI chat integration.
 
 [Open Linux documentation](Linux/README.md) · [Browse Linux files](Linux/)
 
@@ -266,36 +267,62 @@ Linux/
 └── katex.min.js
 ```
 
-### Linux V2 Gemini AI integration (Linux only)
+### AI chat: online Gemini + local Ollama (Linux and Windows)
 
-Linux V2 adds an optional Gemini-powered chat panel for asking questions about the Markdown document currently open in the viewer.
+Both desktop editions include an optional AI chat panel for asking questions about the Markdown document currently open. Open it with **Ctrl + Shift + A**.
 
-- Open the panel with `Ctrl + Shift + A`.
-- Connect a key using `/connect`; create a key at [Google AI Studio](https://aistudio.google.com/apikey).
-- Use `/help` for setup instructions and `/use` to check the key and session usage.
-- The key is saved at `~/.config/mdviewer/gemini_key` with user-only file permissions.
-- Short documents (up to 8,000 characters) are supplied as a whole.
-- Longer documents use RAG: heading-based chunks, BM25-style keyword ranking, Gemini embeddings, hybrid rank fusion and up to six selected passages.
-- If Gemini embeddings are unavailable, keyword retrieval is used as a fallback.
+**Online AI — Google Gemini**
+1. Create an API key in [Google AI Studio](https://aistudio.google.com/apikey).
+2. Type `/connectca` in the chat, paste the key and press **Connect**.
+3. Gemini answers using the open document as context. Larger documents use RAG with heading-based chunks, keyword ranking, Gemini embeddings and hybrid rank fusion (up to six relevant passages).
+
+The key is stored locally at `~/.config/mdviewer/gemini_key` on Linux or under `%USERPROFILE%\.config\mdviewer\` on Windows. The Linux key file is created with user-only permissions.
+
+**Local AI — Ollama**
+1. Install [Ollama](https://ollama.com/download) and start its local service.
+2. Download a chat model, for example: `ollama pull llama3.2`.
+3. Optional: download an embedding model for semantic retrieval, for example: `ollama pull nomic-embed-text`.
+4. Type `/connectla` in MD VIEWER. If only one chat model is installed, it is selected automatically.
+
+Local chat requests go to Ollama at `http://127.0.0.1:11434`. The model runs on the user's machine; no Gemini API key is needed. For long documents, RAG splits Markdown by headings and combines keyword retrieval with optional Ollama embeddings. Without an embedding model, keyword retrieval remains available.
+
+**Useful chat commands**
+
+| Command | Purpose |
+|---|---|
+| `/connectca` | Connect or switch to Gemini |
+| `/connectla` | Connect or switch to local Ollama |
+| `/la name` | Select one local model; multiple names can be supplied |
+| `/laall` | List installed chat and embedding models |
+| `/statusla` | Show Ollama connection, selected/loaded model, RAM, CPU and available GPU information |
+| `/statusca` | Show Gemini connection and model |
+| `/use` | Show Gemini key and usage information |
+| `/clear` | Start a fresh chat |
+| `/help` | Show built-in instructions |
+
+**How document RAG works**
+
+Documents up to 8,000 characters are passed as full context. Longer documents are split into heading-aware chunks. Keyword ranking is always available; when an embedding model is installed, semantic similarity is combined with keyword ranking and the best matching excerpts are sent to the selected AI model.
 
 ```mermaid
 flowchart TD
-    A[Open Markdown] --> B{Length}
-    B -->|Up to 8000 characters| C[Full document context]
+    A[Open Markdown document] --> B{Document length}
+    B -->|Up to 8000 characters| C[Use full document context]
     B -->|Long document| D[Heading-based chunks]
-    D --> E[Keyword ranking]
-    D --> F[Gemini embeddings]
-    G[Question] --> H[Query embedding]
-    E --> I[Hybrid retrieval]
+    D --> E[Keyword retrieval]
+    D --> F[Optional embedding retrieval]
+    G[User question] --> H[Query embedding when available]
+    E --> I[Hybrid ranking]
     F --> I
     H --> I
-    I --> J[Relevant passages]
-    C --> K[Gemini API]
+    I --> J[Relevant excerpts]
+    C --> K[Selected AI provider]
     J --> K
-    K --> L[AI chat answer]
+    K --> L[Answer in MD VIEWER]
+    K --> M[Gemini API or local Ollama]
 ```
 
-**Privacy note:** when AI chat is used, the question and document text/excerpts needed for retrieval and generation are sent to Google Gemini APIs. Do not use it with confidential documents unless you have reviewed Google's applicable API terms and data practices. Gemini AI is optional; the Linux Markdown reader works without an API key.
+**Privacy and network behaviour:** Gemini sends the question and document context/excerpts needed for retrieval and generation to Google's API. Ollama sends prompts and document context to the local Ollama service; with a local model, inference happens on the device. Optional Ollama embedding models also run locally. The viewer itself does not require AI and works without either provider. Review each provider's terms before using confidential documents.
 
 ### Linux keyboard shortcuts
 
@@ -350,7 +377,7 @@ The uninstaller removes the installed MD VIEWER runtime and desktop entry. It do
 
 <sub><b>Windows V2 · Python · PySide6 · Qt WebEngine</b></sub>
 
-Windows V2 is a read-only desktop Markdown reader with a black glass-style interface. It now includes Mermaid diagrams, KaTeX mathematics, Markdown extensions, Pygments highlighting and supported website/GitHub/YouTube previews.
+Windows V2 is a read-only desktop Markdown reader with a black glass-style interface. It includes Mermaid diagrams, KaTeX mathematics, Markdown extensions, Pygments highlighting, supported website/GitHub/YouTube previews, and the same **Gemini online AI + Ollama local AI + document RAG** capabilities available in Linux V2.
 
 [Open Windows V2 documentation](Windows/README.md) · [Browse Windows source and assets](Windows/)
 
@@ -384,6 +411,10 @@ Windows V2 is a read-only desktop Markdown reader with a black glass-style inter
 - Supported video URLs and local media handling.
 
 Online previews require an internet connection and depend on the destination exposing usable metadata. Some websites may block previews or embedding.
+
+### Windows AI chat
+
+Windows V2 supports the same AI chat workflow as Linux V2. Press **Ctrl + Shift + A**, then use `/connectca` for Google Gemini or `/connectla` for local Ollama. For Ollama, install it from [ollama.com/download](https://ollama.com/download), run `ollama pull llama3.2`, and optionally run `ollama pull nomic-embed-text` for embedding-assisted RAG. Use `/laall` to list local models and `/statusla` to inspect the Ollama connection and system information. See [Windows AI chat documentation](Windows/README.md#ai-chat-gemini--ollama) for commands and setup details.
 
 ### Windows requirements
 
@@ -607,7 +638,7 @@ Link previews and remote media need a network connection. A destination can bloc
 - The desktop and Web editions are designed for reading local documents, not uploading them to a MD VIEWER account.
 - The Web edition reads the selected file in the browser using FileReader.
 - Linux and Windows load the file selected by the user and render it locally in the desktop application.
-- **Linux V2 AI exception:** when Gemini chat is used, the user's question and relevant document content are sent to Google's Gemini API for embeddings and answer generation. The Gemini API key is stored locally in the user's config directory. Android, Windows and Web do not include this Gemini RAG integration.
+- **Linux and Windows AI:** both desktop editions offer optional Gemini online chat and local Ollama chat. Gemini sends questions and relevant document context to Google's API; the API key is stored in the user's local config directory. Ollama requests are sent to the local service at `127.0.0.1:11434`; local models and optional Ollama embeddings run on the user's machine. RAG uses document chunks for longer files. Review provider terms before sending confidential content to Gemini.
 - Android reads documents through Android's document/file access mechanisms.
 - Linux V2, Windows V2 and Android V2 can request external metadata or media for supported previews.
 - Remote images, videos, thumbnails, fonts or CDN-hosted scripts/styles may contact their respective hosting services.
@@ -628,8 +659,9 @@ MD-FILE-VIEWER/
 │   └── README.md              # Android feature and version guide
 ├── Linux/
 │   ├── mdviewer.py            # Linux V2 application
-│   ├── chat.py                # Linux-only Gemini AI chat
-│   ├── rag.py                 # Linux-only RAG chunking and retrieval
+│   ├── chat.py                # Gemini and Ollama AI chat
+│   ├── local.py               # Local Ollama connection, model selection and status
+│   ├── rag.py                 # RAG chunking and hybrid retrieval
 │   ├── mdviewer.svg           # Linux app icon
 │   ├── mermaid.min.js         # Local Mermaid library
 │   ├── katex.min.js           # Local KaTeX library
@@ -638,6 +670,9 @@ MD-FILE-VIEWER/
 │   └── README.md              # Linux guide
 ├── Windows/
 │   ├── mdviewer.py            # Windows V2 desktop application
+│   ├── chat.py                # Gemini and Ollama AI chat
+│   ├── local.py               # Local Ollama connection, model selection and status
+│   ├── rag.py                 # RAG chunking and hybrid retrieval
 │   ├── mermaid.min.js         # Windows Mermaid diagram library
 │   ├── katex.min.js           # Windows KaTeX math library
 │   ├── requirements-windows.txt
