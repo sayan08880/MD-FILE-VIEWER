@@ -3,9 +3,7 @@ setlocal
 REM Create a desktop shortcut for MD Viewer
 
 set "SCRIPT_DIR=%~dp0"
-set "PROJECT_ROOT=%SCRIPT_DIR%.."
 set "TARGET=%SCRIPT_DIR%start.bat"
-set "ICON=%PROJECT_ROOT%\mdviewer.svg"
 set "DESKTOP=%USERPROFILE%\Desktop"
 set "LNK=%DESKTOP%\MD Viewer.lnk"
 

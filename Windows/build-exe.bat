@@ -1,7 +1,7 @@
 @echo off
 setlocal EnableDelayedExpansion
-REM Build a portable single-file MD Viewer.exe with PyInstaller
-REM Run this on Windows after installing Python.
+REM Build a portable single-file MD Viewer.exe with PyInstaller (Windows V2)
+REM Run this on Windows after installing Python 3.
 
 set "SCRIPT_DIR=%~dp0"
 cd /d "%SCRIPT_DIR%"
@@ -17,11 +17,12 @@ echo Installing build dependencies...
 %PYTHON% -m pip install -r requirements-windows.txt
 if %ERRORLEVEL% neq 0 goto :error
 
-echo Building MD Viewer.exe (this may take a few minutes)...
+echo Building MD Viewer.exe (this may take several minutes)...
 %PYTHON% -m PyInstaller --noconfirm --clean --onefile --windowed ^
   --name "MD Viewer" ^
-  --icon "%SCRIPT_DIR%..\mdviewer.svg" ^
-  --add-data "mdviewer.py;." ^
+  --add-data "mdviewer.svg;." ^
+  --add-data "mermaid.min.js;." ^
+  --add-data "katex.min.js;." ^
   mdviewer.py
 
 if %ERRORLEVEL% neq 0 goto :error

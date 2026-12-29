@@ -3,8 +3,14 @@
 
 Arch:   bash install.sh               (installs into ~/.Apps/mdviewer)
 Run:    python mdviewer.py [file.md]
+
+Diagrams and math need mermaid.min.js and katex.min.js next to this file.
+Plain-URL links need linkify-it-py; emoji shortcodes need python-emoji.
 """
+import base64
 import html
+import ipaddress
+import json
 import re
 import shutil
 import subprocess
@@ -13,7 +19,10 @@ import tempfile
 from pathlib import Path
 
 from markdown_it import MarkdownIt
+from markdown_it.token import Token
 from mdit_py_plugins.anchors import anchors_plugin
+from mdit_py_plugins.deflist import deflist_plugin
+from mdit_py_plugins.dollarmath import dollarmath_plugin
 from mdit_py_plugins.footnote import footnote_plugin
 from mdit_py_plugins.front_matter import front_matter_plugin
 from mdit_py_plugins.tasklists import tasklists_plugin
@@ -21,14 +30,26 @@ from pygments import highlight
 from pygments.formatters import HtmlFormatter
 from pygments.lexers import TextLexer, get_lexer_by_name
 from pygments.util import ClassNotFound
-from PySide6.QtCore import QByteArray, QFileSystemWatcher, QSize, Qt, QTimer, QUrl
+from PySide6.QtNetwork import QNetworkAccessManager, QNetworkReply, QNetworkRequest
+from PySide6.QtCore import (QByteArray, QEasingCurve, QFileSystemWatcher, QSize, Qt, QTimer,
+                            QUrl, QVariantAnimation)
 from PySide6.QtGui import (QAction, QColor, QDesktopServices, QIcon, QKeySequence,
                            QLinearGradient, QPainter, QPalette, QPixmap, QRadialGradient)
-from PySide6.QtWebEngineCore import QWebEnginePage, QWebEngineSettings
+from PySide6.QtWebEngineCore import (QWebEnginePage, QWebEngineScript,
+                                     QWebEngineSettings)
 from PySide6.QtWebEngineWidgets import QWebEngineView
 from PySide6.QtWidgets import (QApplication, QFileDialog, QFrame, QHBoxLayout, QLineEdit,
-                               QMainWindow, QMessageBox, QSplitter, QToolButton,
+                               QMainWindow, QMessageBox, QSplitter, QToolButton, QToolTip,
                                QTreeWidget, QTreeWidgetItem, QVBoxLayout, QWidget)
+
+try:
+    import linkify_it  # noqa: F401  (used by markdown-it)
+except ImportError:
+    linkify_it = None
+try:
+    import emoji
+except ImportError:
+    emoji = None
 
 APP_ICON = Path(__file__).resolve().with_name("mdviewer.svg")
 EXTENSIONS = {".md", ".markdown", ".mdown", ".mkd"}
@@ -38,11 +59,13 @@ THEMES = {
                  accent="#8be9fd", panel="#000000", style="github-dark",
                  glass="#000000", edge="rgba(255,255,255,38)",
                  shine="rgba(255,255,255,38)", hover="rgba(139,233,253,46)",
+                 sheen="#000000",
                  blobs=()),
     "light": dict(bg="#e9eefb", fg="#1b2033", muted="#545d78", link="#0a63c9",
                   accent="#6a2fd0", panel="#f4f6fd", style="default",
                   glass="rgba(255,255,255,120)", edge="rgba(255,255,255,190)",
                   shine="rgba(255,255,255,255)", hover="rgba(106,47,208,36)",
+                  sheen="rgba(255,255,255,190)",
                   blobs=((0.12, 0.15, "#b3a1ff"), (0.88, 0.22, "#8fe3f5"),
                          (0.55, 0.95, "#ffb3d6"))),
 }
@@ -75,7 +98,8 @@ class GlassButton(QToolButton):
         self.name = name
         self.colors = ("#ffffff", "#ffffff")
         self.setText(name)
-        self.setToolButtonStyle(Qt.ToolButtonTextBesideIcon)
+        self.setAccessibleName(name)
+        self.setToolButtonStyle(Qt.ToolButtonIconOnly)
         self.setIconSize(QSize(18, 18))
         self.setCursor(Qt.PointingHandCursor)
         self.setFocusPolicy(Qt.NoFocus)
@@ -86,15 +110,19 @@ class GlassButton(QToolButton):
 
     def enterEvent(self, event):
         self.setIcon(icon(self.name, self.colors[1]))
+        # Show the label at once, just under the button.
+        below = self.mapToGlobal(self.rect().bottomLeft())
+        QToolTip.showText(below, self.toolTip(), self)
         super().enterEvent(event)
 
     def leaveEvent(self, event):
         self.setIcon(icon(self.name, self.colors[0]))
+        QToolTip.hideText()
         super().leaveEvent(event)
 
 
 def stylesheet(t):
-    top = t["glass"] if t["bg"] == "#000000" else t["edge"]
+    top = t["sheen"]
     glass = (f"background: qlineargradient(x1:0,y1:0,x2:0,y2:1, stop:0 {top},"
              f" stop:0.18 {t['glass']}, stop:1 {t['glass']});"
              f" border: 1px solid {t['edge']}; border-top-color: {t['shine']};")
@@ -108,6 +136,7 @@ QToolButton:pressed {{ background: {t['hover']}; }}
 QLineEdit {{ background: {t['glass']}; border: 1px solid {t['edge']};
   border-radius: 14px; padding: 7px 14px; }}
 QLineEdit:hover, QLineEdit:focus {{ border-color: {t['accent']}; }}
+QLineEdit#find {{ background: {t['panel']}; border: 1px solid {t['accent']}; padding: 11px 18px; font-size: 15px; }}
 QTreeWidget {{ background: transparent; border: none; outline: 0; }}
 QTreeWidget::item {{ padding: 5px 6px; border-radius: 9px; }}
 QTreeWidget::item:hover {{ background: {t['hover']}; color: {t['accent']}; }}
@@ -134,7 +163,102 @@ QToolTip {{ background: {t['panel']}; color: {t['fg']}; border: 1px solid {t['ed
 """
 
 
+# GitHub-style callouts: > [!NOTE] and friends.
+CALLOUTS = {"note": "#3b82f6", "tip": "#22c55e", "important": "#a855f7",
+            "warning": "#f59e0b", "caution": "#ef4444"}
+
+# Runs in an isolated JavaScript world, so the page CSP can keep blocking
+# every script that comes from the .md file itself.
+ENHANCE_JS = r"""
+(async () => {
+  const dark = %(dark)s;
+  if (window.katex) {
+    for (const el of document.querySelectorAll(".math:not([data-done])")) {
+      el.dataset.done = "1";
+      katex.render(el.textContent.trim(), el, {output: "mathml", throwOnError: false,
+                   displayMode: el.classList.contains("block")});
+    }
+  }
+  if (window.mermaid) {
+    mermaid.initialize({startOnLoad: false, securityLevel: "strict",
+                        theme: dark ? "dark" : "default"});
+    let n = 0;
+    for (const el of document.querySelectorAll("pre.mermaid:not([data-done])")) {
+      el.dataset.done = "1";
+      const id = "mmd" + Date.now() + "-" + (n++);
+      try {
+        const {svg} = await mermaid.render(id, el.textContent);
+        el.innerHTML = svg;
+        el.classList.add("drawn");
+      } catch (e) {
+        // Keep the source visible and say what is wrong with it.
+        document.getElementById("d" + id)?.remove();
+        const note = document.createElement("div");
+        note.className = "diagram-error";
+        note.textContent = "Mermaid error: " + e.message;
+        el.before(note);
+      }
+    }
+  }
+  if (%(scroll)s) window.scrollTo(0, %(scroll)s);
+})();
+"""
+
+
+def load_libraries():
+    """Read the bundled JavaScript; a missing file only turns that feature off."""
+    folder = Path(__file__).resolve().parent
+    found, missing = [], []
+    for name in ("mermaid.min.js", "katex.min.js"):
+        try:
+            found.append((folder / name).read_text(encoding="utf-8"))
+        except OSError:
+            missing.append(name)
+    return found, missing
+
+
+def callouts_rule(state):
+    tokens = state.tokens
+    for i, tok in enumerate(tokens[:-2]):
+        if tok.type != "blockquote_open" or tokens[i + 2].type != "inline":
+            continue
+        inline = tokens[i + 2]
+        m = re.match(r"\[!(\w+)\][ \t]*(?:\n|$)", inline.content)
+        if not m or m.group(1).lower() not in CALLOUTS:
+            continue
+        kind = m.group(1).lower()
+        tok.attrSet("class", f"callout {kind}")
+        inline.content = inline.content[m.end():]
+        title = Token("html_block", "", 0)
+        title.content = f'<p class="callout-title">{kind.title()}</p>\n'
+        tokens.insert(i + 1, title)
+
+
+def mark_rule(state):
+    """==highlighted text=="""
+    for block in state.tokens:
+        if block.type != "inline":
+            continue
+        children = []
+        for tok in block.children:
+            parts = re.split(r"==(?=\S)(.+?)(?<=\S)==", tok.content) if tok.type == "text" else []
+            if len(parts) < 2:
+                children.append(tok)
+                continue
+            for i, part in enumerate(parts):
+                if i % 2:
+                    children.append(Token("mark_open", "mark", 1))
+                text = Token("text", "", 0)
+                text.content = part
+                children.append(text)
+                if i % 2:
+                    children.append(Token("mark_close", "mark", -1))
+        block.children = children
+
+
 def highlight_code(code, lang, _attrs):
+    if lang.lower() == "mermaid":
+        return f'<pre class="mermaid">{html.escape(code)}</pre>'
     try:
         lexer = get_lexer_by_name(lang) if lang else TextLexer()
     except ClassNotFound:
@@ -144,11 +268,174 @@ def highlight_code(code, lang, _attrs):
     return f'<pre class="code"><code>{body}</code></pre>'
 
 
+# Link previews, video players and other GitHub README extras.
+VIDEO_TYPES = {".mp4": "video/mp4", ".m4v": "video/mp4", ".mov": "video/mp4",
+               ".webm": "video/webm", ".ogv": "video/ogg"}
+IMAGE_TYPES = {".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg",
+               ".gif": "image/gif", ".webp": "image/webp", ".svg": "image/svg+xml",
+               ".bmp": "image/bmp", ".ico": "image/x-icon", ".avif": "image/avif"}
+YOUTUBE = re.compile(r"^https?://(?:www\.|m\.)?(?:youtube\.com/(?:watch\?(?:[^#]*&)?v=|shorts/|embed/|live/)"
+                     r"|youtube-nocookie\.com/embed/|youtu\.be/)([\w-]{11})")
+GITHUB_REPO = re.compile(r"^https?://(?:www\.)?github\.com/([\w.-]+)/([\w.-]+?)(?:\.git)?/?$")
+GITHUB_ASSET = re.compile(r"^https://github\.com/(?:user-attachments/assets/|[\w.-]+/[\w.-]+/assets/\d+/)")
+MAX_PREVIEWS = 20
+PAGE_LIMIT = 1024 * 1024
+
+
+def video_html(url):
+    u = html.escape(url)
+    return (f'<figure class="media"><video controls preload="metadata" '
+            f'controlslist="nofullscreen nodownload" src="{u}"></video>'
+            f'<figcaption><a href="{u}">Open video externally</a></figcaption></figure>\n')
+
+
+def youtube_html(video_id):
+    url = f"https://www.youtube.com/watch?v={video_id}"
+    return (f'<figure class="media"><a class="yt" href="{url}">'
+            f'<img src="https://i.ytimg.com/vi/{video_id}/hqdefault.jpg" alt="YouTube video">'
+            f'<span>&#9654;</span></a><figcaption><a data-preview="{url}" data-kind="youtube" '
+            f'href="{url}">Watch on YouTube</a></figcaption></figure>\n')
+
+
+def card_inner(url, info=None):
+    """Content of a preview card; info is None until the details arrive."""
+    repo = GITHUB_REPO.match(url)
+    info = info or {}
+    title = info.get("title") or ("/".join(repo.groups()) if repo else QUrl(url).host())
+    desc = info.get("desc") or ("GitHub repository" if repo else url)
+    image = info.get("image", "")
+    picture = (f'<img src="{html.escape(image)}" alt="">'
+               if image.startswith(("https://", "http://")) else "")
+    return (f'{picture}<strong>{html.escape(title)}</strong><span>{html.escape(desc[:220])}</span>'
+            f'<small>{html.escape(info.get("meta") or QUrl(url).host())}</small>')
+
+
+def parse_preview(url, kind, data):
+    """Turn a downloaded reply into card fields."""
+    text = data.decode("utf-8", errors="replace")
+    if kind in ("repo", "youtube"):
+        item = json.loads(text)
+        if kind == "youtube":
+            return {"title": item.get("title", "")}
+        parts = [item.get("language"), f"\u2605 {item.get('stargazers_count', 0):,}",
+                 f"Forks {item.get('forks_count', 0):,}"]
+        return {"title": item.get("full_name", ""), "desc": item.get("description") or "No description",
+                "meta": " \u00b7 ".join(p for p in parts if p)}
+    meta = {}
+    for tag in re.findall(r"""<meta\b(?:[^>"']|"[^"]*"|'[^']*')*>""", text, re.I):
+        attrs = {k.lower(): html.unescape(a or b) for k, a, b in
+                 re.findall(r"""([\w:-]+)\s*=\s*(?:"([^"]*)"|'([^']*)')""", tag)}
+        key = (attrs.get("property") or attrs.get("name") or "").lower()
+        if key and attrs.get("content"):
+            meta.setdefault(key, attrs["content"].strip())
+    found = re.search(r"<title[^>]*>([^<]{0,500})", text, re.I)
+    image = meta.get("og:image") or meta.get("twitter:image") or ""
+    return {"title": meta.get("og:title") or (html.unescape(found.group(1)).strip() if found else ""),
+            "desc": meta.get("og:description") or meta.get("description") or "",
+            "image": QUrl(url).resolved(QUrl(image)).toString() if image else ""}
+
+
+def is_public(url):
+    """Never request previews from this machine or the local network."""
+    target = QUrl(url)
+    host = target.host().lower()
+    if target.scheme() not in ("http", "https") or "." not in host and ":" not in host:
+        return False
+    try:
+        return ipaddress.ip_address(host).is_global
+    except ValueError:
+        return not host.endswith((".local", ".localhost", ".lan", ".internal"))
+
+
+def embed(url):
+    """HTML for a URL that sits alone in its paragraph."""
+    if m := YOUTUBE.match(url):
+        return youtube_html(m.group(1))
+    if url.split("?")[0].split("#")[0].lower().endswith(tuple(VIDEO_TYPES)) or GITHUB_ASSET.match(url):
+        return video_html(url)
+    if not url.startswith(("http://", "https://")):
+        return None
+    kind = "repo" if GITHUB_REPO.match(url) else "page"
+    u = html.escape(url)
+    return (f'<p><a class="card" data-preview="{u}" data-kind="{kind}" href="{u}">'
+            f'{card_inner(url)}</a></p>\n')
+
+
+def embeds_rule(state):
+    """Swap bare URLs and video "images" for players, thumbnails and cards."""
+    tokens = state.tokens
+    for i, tok in enumerate(tokens):
+        if tok.type != "inline":
+            continue
+        kids = [c for c in tok.children if not (c.type == "text" and not c.content)]
+        if (len(kids) == 3 and kids[0].type == "link_open"
+                and kids[0].markup in ("linkify", "autolink")
+                and i > 0 and tokens[i - 1].type == "paragraph_open" and not tokens[i - 1].hidden):
+            block = embed(kids[0].attrGet("href"))
+            if block:
+                for wrapper in (tokens[i - 1], tokens[i + 1]):
+                    wrapper.type, wrapper.content = "html_inline", ""
+                tok.children = [Token("html_inline", "", 0, content=block)]
+                continue
+        for n, child in enumerate(tok.children):
+            src = child.attrGet("src") if child.type == "image" else None
+            if src and src.split("?")[0].lower().endswith(tuple(VIDEO_TYPES)):
+                tok.children[n] = Token("html_inline", "", 0, content=video_html(src))
+
+
+def emoji_rule(state):
+    """:rocket: style shortcodes, outside code."""
+    for block in state.tokens:
+        for tok in block.children or []:
+            if tok.type == "text" and ":" in tok.content:
+                tok.content = emoji.emojize(tok.content, language="alias")
+
+
+def fix_raw_html(body):
+    """Give raw <video> tags controls; turn YouTube iframes into thumbnails."""
+    body = re.sub(r"<video(?![^>]*\bcontrols\b)", "<video controls", body)
+
+    def frame(m):
+        found = YOUTUBE.match(html.unescape(m.group(1)))
+        return youtube_html(found.group(1)) if found else m.group(0)
+
+    return re.sub(r'<iframe\b[^>]*?\bsrc="([^"]+)"[^>]*>\s*(?:</iframe>)?', frame, body)
+
+
+def inline_media(body, limit=50 * 1024 * 1024):
+    """Embed local pictures and videos: Qt blocks file:// media while web images are allowed."""
+    def swap(m):
+        path = Path(QUrl(html.unescape(m.group(2))).toLocalFile())
+        mime = {**IMAGE_TYPES, **VIDEO_TYPES}.get(path.suffix.lower())
+        try:
+            if not mime or path.stat().st_size > limit:
+                return m.group(0)
+            data = base64.b64encode(path.read_bytes()).decode()
+        except OSError:
+            return m.group(0)
+        return f'{m.group(1)}"data:{mime};base64,{data}"'
+
+    return re.sub(r'(<(?:img|video|source)\b[^>]*?\b(?:src|poster)=)"(file:[^"]*)"', swap, body)
+
+
 def make_parser():
     md = MarkdownIt("commonmark", {"html": True, "highlight": highlight_code})
     md.enable(["table", "strikethrough"])
     md.use(front_matter_plugin).use(footnote_plugin).use(tasklists_plugin)
     md.use(anchors_plugin, max_level=6)
+    md.use(deflist_plugin)
+    md.use(dollarmath_plugin, allow_space=False, allow_digits=False, double_inline=True)
+    # Before "inline", so the [!NOTE] marker is removed before it is parsed.
+    md.core.ruler.before("inline", "callouts", callouts_rule)
+    md.core.ruler.push("mark", mark_rule)
+    if linkify_it:
+        md.options["linkify"] = True
+        md.enable("linkify")
+        # Only real URLs: otherwise "README.md" would turn into a web link.
+        md.linkify.set({"fuzzy_link": False})
+    md.core.ruler.push("embeds", embeds_rule)
+    if emoji:
+        md.core.ruler.push("emoji", emoji_rule)
     return md
 
 
@@ -174,7 +461,7 @@ def build_page(body, theme):
     # CSP blocks any script hidden inside an untrusted .md file.
     return f"""<!DOCTYPE html><html><head><meta charset="utf-8">
 <meta http-equiv="Content-Security-Policy"
- content="default-src 'none'; img-src file: https: http: data:; style-src 'unsafe-inline'">
+ content="default-src 'none'; img-src file: https: http: data:; media-src data: https: http:; style-src 'unsafe-inline'">
 <style>
 {code_css}
 html {{ background:transparent; color-scheme:{theme}; }}
@@ -203,8 +490,30 @@ tr > :last-child {{ border-right:0; }}
 tbody tr:last-child td {{ border-bottom:0; }}
 th, tr:nth-child(even) td {{ background:{box}; }}
 hr {{ border:0; border-top:2px solid {line}; margin:2em 0; }}
+.media {{ margin:1em 0; }}
+video {{ width:100%; max-height:70vh; border-radius:14px; border:1px solid {line}; }}
+figcaption {{ font-size:13px; color:{t['muted']}; }}
+.yt {{ position:relative; display:inline-block; max-width:100%; }}
+.yt img {{ display:block; width:480px; }}
+.yt span {{ position:absolute; inset:0; margin:auto; width:68px; height:48px; line-height:48px;
+ text-align:center; color:#fff; background:rgba(0,0,0,.75); border-radius:14px; font-size:22px; }}
+.card {{ display:flow-root; border:1px solid {line}; border-radius:16px; padding:14px 18px; }}
+.card:hover {{ border-color:{t['accent']}; text-decoration:none; }}
+.card img {{ float:right; width:150px; height:84px; object-fit:cover; margin-left:14px; }}
+.card strong, .card span, .card small {{ display:block; }}
+.card span {{ color:{t['fg']}; }} .card small {{ color:{t['muted']}; margin-top:6px; }}
 .task-list-item {{ list-style:none; }}
 .task-list-item input {{ margin:0 .5em 0 -1.4em; }}
+pre.mermaid.drawn {{ background:transparent; text-align:center; }}
+pre.mermaid svg {{ max-width:100%; height:auto; }}
+.diagram-error {{ color:#ef4444; font-size:.9em; }}
+mark {{ background:rgba(250,204,21,.35); color:inherit; border-radius:4px; padding:0 .2em; }}
+.math.block {{ overflow-x:auto; overflow-y:hidden; padding:4px 0; margin:1em 0; }}
+dt {{ font-weight:bold; }} dd {{ margin:0 0 .6em 1.6em; }}
+kbd {{ border:1px solid {line}; border-bottom-width:3px; border-radius:6px; padding:0 .4em; }}
+blockquote.callout {{ color:{t['fg']}; background:{box}; border-radius:10px; padding:.2em 1em; }}
+.callout-title {{ font-weight:bold; }}
+{"".join(f"blockquote.{k} {{ border-left-color:{c}; }} .{k} > .callout-title {{ color:{c}; }}" for k, c in CALLOUTS.items())}
 </style></head><body>{body}</body></html>"""
 
 
@@ -221,6 +530,8 @@ class Page(QWebEnginePage):
         if nav_type == QWebEnginePage.NavigationTypeLinkClicked:
             if url.scheme() in ("http", "https", "mailto"):
                 QDesktopServices.openUrl(url)
+            elif url.isLocalFile() and Path(url.toLocalFile()).suffix.lower() in VIDEO_TYPES:
+                QDesktopServices.openUrl(url)  # system video player
             elif url.isLocalFile() and Path(url.toLocalFile()).suffix.lower() in EXTENSIONS:
                 path = url.toLocalFile()
                 QTimer.singleShot(0, lambda: self.window_.open_file(path))
@@ -239,6 +550,10 @@ class Viewer(QMainWindow):
         self.page_file = Path(self.tmp.name) / "page.html"
         self.page_url = QUrl.fromLocalFile(str(self.page_file))
         self.scroll_to = 0
+        self.libraries, self.missing = load_libraries()
+        self.net = QNetworkAccessManager(self)
+        self.previews = {}  # URL -> card fields (None while loading)
+        self.wanted = []    # (URL, kind) of the cards in the open file
 
         self.view = QWebEngineView()
         self.view.setPage(Page(self))
@@ -267,13 +582,21 @@ class Viewer(QMainWindow):
         split = QSplitter()
         split.setHandleWidth(10)
         split.addWidget(self.side)
+        self.side.hide()  # Ctrl+S shows it
+        self.side_open = False
+        self.side_width = 240
+        self.side_anim = QVariantAnimation(self)
+        self.side_anim.setDuration(250)
+        self.side_anim.setEasingCurve(QEasingCurve.InOutCubic)
+        self.side_anim.valueChanged.connect(self.side.setFixedWidth)
+        self.side_anim.finished.connect(self.sidebar_done)
         split.addWidget(glass(self.view, 8))
         split.setStretchFactor(1, 1)
         split.setSizes([240, 860])
 
         central = QWidget()
         self.column = QVBoxLayout(central)
-        self.column.setContentsMargins(12, 12, 12, 4)
+        self.column.setContentsMargins(12, 12, 12, 12)
         self.column.setSpacing(10)
         self.column.addWidget(split, 1)
         self.setCentralWidget(central)
@@ -285,11 +608,18 @@ class Viewer(QMainWindow):
         self.watcher.fileChanged.connect(lambda _: self.reload_timer.start())
 
         self.build_toolbar()
+        # The bottom bar only takes space while it has something to say.
+        status = self.statusBar()
+        status.setSizeGripEnabled(False)
+        status.messageChanged.connect(lambda text: status.setVisible(bool(text)))
+        status.hide()
         self.setAcceptDrops(True)
         self.resize(1100, 760)
         self.setWindowTitle("MD Viewer")
         self.apply_theme()
         self.render()
+        if self.missing:
+            self.statusBar().showMessage("Missing next to mdviewer.py: " + ", ".join(self.missing))
 
     def build_toolbar(self):
         self.bar = QFrame(objectName="glass")
@@ -314,20 +644,43 @@ class Viewer(QMainWindow):
             self.buttons.append(b)
 
         button("Open", "Ctrl+O", self.choose_file)
-        button("Sidebar", "Ctrl+S", lambda: self.side.setVisible(self.side.isHidden()))
+        button("Sidebar", "Ctrl+S", self.toggle_sidebar)
         button("Theme", "Ctrl+T", self.toggle_theme)
         button("Zoom out", "Ctrl+-", lambda: self.zoom(-0.1))
         button("Zoom in", "Ctrl+=", lambda: self.zoom(0.1))
         button("Reset", "Ctrl+0", lambda: self.view.setZoomFactor(1.0))
         row.addStretch()
-        self.search = QLineEdit(placeholderText="Find in page (Ctrl+F)")
-        self.search.setFixedWidth(220)
+        self.search = QLineEdit(self, placeholderText="Find in page (Esc to close)")
+        self.search.setObjectName("find")
+        self.search.setFixedWidth(420)
+        self.search.hide()
         self.search.textChanged.connect(self.view.findText)
         self.search.returnPressed.connect(lambda: self.view.findText(self.search.text()))
-        row.addWidget(self.search)
         button("Hide bar", "Ctrl+H", self.toggle_bar)
         shortcut("Ctrl+F", self.focus_search)
+        shortcut("Esc", self.close_search)
         self.column.insertWidget(0, self.bar)
+
+    def toggle_sidebar(self):
+        """Slide the sidebar; pressing again halfway simply turns it around."""
+        running = self.side_anim.state() == QVariantAnimation.Running
+        self.side_anim.stop()
+        if self.side_open and not running and self.side.width() > 1:
+            self.side_width = self.side.width()  # remember a dragged width
+        start = 1 if self.side.isHidden() else self.side.width()
+        self.side_open = not self.side_open
+        self.side.setFixedWidth(start)
+        self.side.show()
+        self.side_anim.setStartValue(start)
+        self.side_anim.setEndValue(self.side_width if self.side_open else 1)
+        self.side_anim.start()
+
+    def sidebar_done(self):
+        if not self.side_open:
+            self.side.hide()
+        # Let the splitter handle resize it again.
+        self.side.setMinimumWidth(0)
+        self.side.setMaximumWidth(16777215)
 
     def toggle_bar(self):
         show = self.bar.isHidden()
@@ -337,8 +690,28 @@ class Viewer(QMainWindow):
             self.statusBar().showMessage("Top bar hidden. Press Ctrl+H to show it.", 4000)
 
     def focus_search(self):
-        self.bar.show()
+        self.search.adjustSize()
+        self.center_search()
+        self.search.show()
+        self.search.raise_()
         self.search.setFocus()
+        self.search.selectAll()
+        self.view.findText(self.search.text())
+
+    def close_search(self):
+        if self.search.isHidden():
+            return
+        self.search.hide()
+        self.view.findText("")  # clear the highlights
+        self.view.setFocus()
+
+    def center_search(self):
+        self.search.move((self.width() - self.search.width()) // 2,
+                         (self.height() - self.search.height()) // 2)
+
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        self.center_search()
 
     def paintEvent(self, event):
         t = THEMES[self.theme]
@@ -373,7 +746,7 @@ class Viewer(QMainWindow):
             self.watcher.removePaths(self.watcher.files())
         self.path = path
         self.setWindowTitle(f"{path.name} - MD Viewer")
-        self.statusBar().showMessage(str(path))
+        self.statusBar().showMessage(str(path), 3000)
         self.render()
 
     def render(self, keep_scroll=False):
@@ -392,8 +765,12 @@ class Viewer(QMainWindow):
             env = {}
             tokens = self.parser.parse(text, env)
             self.fill_toc(tokens)
-            body = absolutize(self.parser.renderer.render(tokens, self.parser.options, env),
-                              self.path.parent)
+            body = self.parser.renderer.render(tokens, self.parser.options, env)
+            body = inline_media(absolutize(fix_raw_html(body), self.path.parent))
+        found = re.findall(r'data-preview="([^"]*)" data-kind="(\w+)"', body)
+        self.wanted = list(dict.fromkeys((html.unescape(u), k) for u, k in found))[:MAX_PREVIEWS]
+        for url, kind in self.wanted:
+            self.fetch_preview(url, kind)
         self.page_file.write_text(build_page(body, self.theme), encoding="utf-8")
         if self.view.url().toLocalFile() == self.page_url.toLocalFile():
             self.view.setUrl(self.page_url)
@@ -408,7 +785,7 @@ class Viewer(QMainWindow):
                 continue
             level = int(tok.tag[1])
             title = "".join(c.content for c in tokens[i + 1].children
-                            if c.type in ("text", "code_inline"))
+                            if c.type in ("text", "code_inline", "math_inline"))
             item = QTreeWidgetItem([title])
             item.setData(0, Qt.UserRole, tok.attrGet("id"))
             while stack and stack[-1][0] >= level:
@@ -425,9 +802,75 @@ class Viewer(QMainWindow):
         url.setFragment(item.data(0, Qt.UserRole))
         self.view.setUrl(url)
 
+    def fetch_preview(self, url, kind):
+        if url in self.previews or not is_public(url):
+            return
+        self.previews[url] = None
+        source = QUrl(url)
+        if kind == "repo":
+            source = QUrl("https://api.github.com/repos/" + "/".join(GITHUB_REPO.match(url).groups()))
+        elif kind == "youtube":
+            source = QUrl("https://www.youtube.com/oembed?format=json&url="
+                          + bytes(QUrl.toPercentEncoding(url)).decode())
+        request = QNetworkRequest(source)
+        request.setRawHeader(b"User-Agent", b"MDViewer")
+        request.setTransferTimeout(10000)
+        reply = self.net.get(request)
+        buffer = bytearray()
+
+        def read():
+            buffer.extend(bytes(reply.readAll()))
+            if len(buffer) > PAGE_LIMIT:
+                reply.abort()  # the tags we need are near the top
+
+        reply.readyRead.connect(read)
+        reply.finished.connect(lambda: self.got_preview(url, kind, reply, buffer))
+
+    def got_preview(self, url, kind, reply, buffer):
+        try:
+            if reply.error() != QNetworkReply.NoError and len(buffer) <= PAGE_LIMIT:
+                raise ValueError(reply.errorString())
+            self.previews[url] = parse_preview(url, kind, bytes(buffer))
+            self.fill_card(url, kind)
+        except (ValueError, AttributeError, TypeError):
+            self.previews.pop(url, None)  # offline or refused: keep the plain card
+        finally:
+            reply.deleteLater()
+
+    def fill_card(self, url, kind):
+        info = self.previews.get(url)
+        if not info:
+            return
+        if kind == "youtube":
+            if not info.get("title"):
+                return
+            content = html.escape(info["title"])
+        else:
+            content = card_inner(url, info)
+        self.view.page().runJavaScript(
+            "for (const e of document.querySelectorAll('[data-preview]')) "
+            f"if (e.dataset.preview === {json.dumps(url)}) e.innerHTML = {json.dumps(content)};",
+            QWebEngineScript.ApplicationWorld)
+
     def restore_scroll(self, ok):
-        if ok and self.scroll_to:
-            self.view.page().runJavaScript(f"window.scrollTo(0, {self.scroll_to});")
+        """After a load: draw diagrams and math, then return to the old position."""
+        if not ok:
+            return
+        for url, kind in self.wanted:
+            self.fill_card(url, kind)
+        page, world = self.view.page(), QWebEngineScript.ApplicationWorld
+        # The libraries are large, so send them only if this document needs them.
+        check = 'document.querySelector("pre.mermaid, .math") !== null && !window.enhanceReady'
+        dark, scroll = json.dumps(self.theme == "dark"), json.dumps(self.scroll_to)
+
+        def run(needs_libraries):
+            if needs_libraries:
+                for source in self.libraries:
+                    page.runJavaScript(source + "\n;void 0;", world)
+                page.runJavaScript("window.enhanceReady = true;", world)
+            page.runJavaScript(ENHANCE_JS % {"dark": dark, "scroll": scroll}, world)
+
+        page.runJavaScript(check, world, run)
 
     def zoom(self, step):
         self.view.setZoomFactor(min(3.0, max(0.5, self.view.zoomFactor() + step)))
@@ -464,7 +907,7 @@ class Viewer(QMainWindow):
 
 
 def install():
-    """Register as the default Markdown app for the current Linux user."""
+    """Register MD Viewer in the app menu and create a desktop shortcut."""
     apps = Path.home() / ".local/share/applications"
     apps.mkdir(parents=True, exist_ok=True)
 
@@ -472,18 +915,46 @@ def install():
         s = re.sub(r'(["`$\\])', r"\\\1", str(s))
         return '"' + s.replace("\\", "\\\\").replace("%", "%%") + '"'
 
-    (apps / "mdviewer.desktop").write_text(
+    entry = (
         "[Desktop Entry]\nType=Application\nName=MD Viewer\n"
         f"Exec={q(sys.executable)} {q(Path(__file__).resolve())} %f\n"
         "MimeType=text/markdown;text/x-markdown;\n"
-        f"Icon={APP_ICON}\nStartupWMClass=mdviewer\nTerminal=false\nCategories=Utility;Viewer;\n",
-        encoding="utf-8")
+        f"Icon={APP_ICON}\nStartupWMClass=mdviewer\nTerminal=false\nCategories=Utility;Viewer;\n"
+    )
+    menu_entry = apps / "mdviewer.desktop"
+    menu_entry.write_text(entry, encoding="utf-8")
+    menu_entry.chmod(0o755)
+
+    # Respect the user's configured XDG desktop folder (which may not be ~/Desktop).
+    desktop_dir = None
+    if shutil.which("xdg-user-dir"):
+        result = subprocess.run(
+            ["xdg-user-dir", "DESKTOP"], capture_output=True, text=True, check=False)
+        if result.returncode == 0 and result.stdout.strip():
+            desktop_dir = Path(result.stdout.strip()).expanduser()
+    if desktop_dir is None:
+        desktop_dir = Path.home() / "Desktop"
+
+    desktop_dir.mkdir(parents=True, exist_ok=True)
+    desktop_shortcut = desktop_dir / "MD Viewer.desktop"
+    desktop_shortcut.write_text(entry, encoding="utf-8")
+    desktop_shortcut.chmod(0o755)
+
+    # GNOME uses this metadata to mark a copied launcher as trusted.
+    if shutil.which("gio"):
+        subprocess.run(
+            ["gio", "set", str(desktop_shortcut), "metadata::trusted", "true"],
+            check=False)
+
     if shutil.which("xdg-mime"):
         for mime in ("text/markdown", "text/x-markdown"):
             subprocess.run(["xdg-mime", "default", "mdviewer.desktop", mime], check=False)
     if shutil.which("update-desktop-database"):
         subprocess.run(["update-desktop-database", str(apps)], check=False)
-    print("Installed. Double-click any .md file to open it.")
+
+    print(f"Installed application menu entry: {menu_entry}")
+    print(f"Created desktop shortcut: {desktop_shortcut}")
+    print("If your desktop asks, choose 'Allow Launching' for the shortcut.")
 
 
 def main():
