@@ -61,9 +61,51 @@ PYTHON="$VENV_DIR/bin/python"
 "$PYTHON" -m pip install PySide6 markdown-it-py mdit-py-plugins Pygments linkify-it-py emoji
 "$PYTHON" "$APP_DIR/mdviewer.py" --install
 
+# Terminal shortcut:  md file.md   |   md --version
+BIN_DIR="$HOME/.local/bin"
+MD_CMD="$BIN_DIR/md"
+MARK="# MD Viewer terminal shortcut"
+mkdir -p "$BIN_DIR"
+if [[ -e "$MD_CMD" ]] && ! grep -qF "$MARK" "$MD_CMD"; then
+    echo "Skipped the 'md' shortcut: $MD_CMD already exists and is not from MD Viewer." >&2
+else
+    {
+        echo '#!/usr/bin/env bash'
+        echo "$MARK"
+        printf 'PYTHON=%q\nAPP=%q\n' "$PYTHON" "$APP_DIR/mdviewer.py"
+        cat <<'SCRIPT'
+VERSION="v2"
+case "${1:-}" in
+    -v|--version) echo "MD Viewer $VERSION"; exit 0 ;;
+    -h|--help) printf 'Usage: md [file.md]\n       md --version\n'; exit 0 ;;
+esac
+if [[ $# -gt 0 && ! -f "$1" ]]; then echo "md: file not found: $1" >&2; exit 1; fi
+LOG_DIR="${XDG_CACHE_HOME:-$HOME/.cache}"
+mkdir -p "$LOG_DIR"
+# Run in the background so the terminal stays free.
+nohup "$PYTHON" "$APP" "$@" >"$LOG_DIR/mdviewer.log" 2>&1 &
+SCRIPT
+    } > "$MD_CMD"
+    chmod 755 "$MD_CMD"
+    echo "Terminal shortcut: $MD_CMD"
+
+    # Make sure new terminals can find it.
+    if [[ ":$PATH:" != *":$BIN_DIR:"* ]]; then
+        case "$(basename "${SHELL:-bash}")" in
+            fish) RC="$HOME/.config/fish/config.fish"; LINE='set -gx PATH $HOME/.local/bin $PATH' ;;
+            zsh)  RC="$HOME/.zshrc"; LINE='export PATH="$HOME/.local/bin:$PATH"' ;;
+            *)    RC="$HOME/.bashrc"; LINE='export PATH="$HOME/.local/bin:$PATH"' ;;
+        esac
+        mkdir -p "$(dirname "$RC")"
+        grep -qxF "$LINE" "$RC" 2>/dev/null || printf '\n%s\n' "$LINE" >> "$RC"
+        echo "Added $BIN_DIR to PATH in $RC. Open a new terminal to use 'md'."
+    fi
+fi
+
 echo
 echo "MD Viewer installation completed."
 echo "Distribution: ${PRETTY_NAME:-$DISTRO_ID}"
 echo "Application folder: $APP_DIR"
 echo "Python environment: $VENV_DIR"
 echo "Launch MD Viewer from your desktop application menu."
+echo "Or from a terminal: md file.md"

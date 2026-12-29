@@ -9,7 +9,6 @@ A clean, view-only Markdown reader built with Python, PySide6 and Qt WebEngine. 
 - [V1 vs V2](#v1-vs-v2)
 - [V2 features](#v2-features)
 - [Architecture](#architecture)
-- [Gemini AI chat and RAG](#gemini-ai-chat-and-rag)
 - [Requirements](#requirements)
 - [Install on Linux](#install-on-linux)
 - [Run from source](#run-from-source)
@@ -162,8 +161,7 @@ flowchart TD
 | Pygments | Syntax highlighting |
 | Mermaid.js | Diagrams |
 | KaTeX | Mathematical notation |
-| Google Gemini API | Optional AI chat, embeddings and answer generation for Linux V2 only |
-| Qt Network | Retrieves metadata for supported link previews and communicates with Gemini APIs |
+| Qt Network | Retrieves metadata for supported link previews |
 
 ### Rendering sequence
 
@@ -226,10 +224,17 @@ Open **MD Viewer** from the application menu, or run:
 ~/.Apps/mdviewer/.venv/bin/python ~/.Apps/mdviewer/mdviewer.py
 ```
 
+From a terminal (the installer adds the `md` command):
+
+```bash
+md notes.md        # open a file
+md --version       # MD Viewer v2
+```
+
 Open a file directly:
 
 ```bash
-~/.Apps/mdviewer/.venv/bin/python ~/.Apps/mdviewer/mdviewer.py ~/Documents/notes.md
+~/.Apps/mdviewer/.venv/bin/~/.Apps/mdviewer/.venv/bin/python ~/.Apps/mdviewer/mdviewer.py ~/Documents/notes.md
 ```
 
 ---
@@ -258,7 +263,7 @@ Linux/
 └── katex.min.js
 ```
 
-The JavaScript files provide Mermaid and KaTeX support. Keep `chat.py` and `rag.py` beside `mdviewer.py` for Gemini AI chat and RAG. If a runtime file is missing, its feature cannot be loaded.
+The JavaScript files provide Mermaid and KaTeX support. If a library file is missing, its feature cannot be loaded.
 
 ---
 
@@ -303,60 +308,6 @@ The key is stored in `~/.config/mdviewer/gemini_key` (plain text, readable only 
 
 ---
 
-## Gemini AI chat and RAG
-
-Linux V2 is the **only MD VIEWER edition in this repository with Gemini AI integration**. The AI chat is an optional feature; normal Markdown reading and rendering work without a Gemini API key.
-
-### Connect Gemini
-
-1. Open a Markdown document in MD Viewer.
-2. Press `Ctrl + Shift + A` to open the AI chat panel.
-3. Type `/connect`, paste your API key and select **Connect**.
-4. Create a key through [Google AI Studio](https://aistudio.google.com/apikey).
-5. Ask questions about the currently open Markdown document.
-
-The chat also supports:
-- `/help` — instructions for creating a Gemini API key.
-- `/use` — check whether the saved key works, see the last model used and view request/token counters for the current app session.
-- `/connect` — connect or replace the saved key.
-
-The key is stored locally at `~/.config/mdviewer/gemini_key` with user-only file permissions. It is sent to Google's API in the request header, not in the URL. The key is not encrypted by MD Viewer, so protect your Linux user account.
-
-### How retrieval-augmented generation works
-
-For documents longer than 8,000 characters, Linux V2 uses its local RAG helper (`rag.py`) to select relevant passages before asking Gemini to answer:
-
-1. **Chunking:** split the Markdown by headings into passages of approximately 1,500 characters, retaining the heading path as context.
-2. **Keyword retrieval:** rank passages with BM25-style keyword scoring.
-3. **Semantic retrieval:** request 768-dimensional document embeddings and a query embedding from Gemini's embedding API.
-4. **Hybrid ranking:** combine keyword and embedding rankings using reciprocal-rank fusion.
-5. **Context selection:** select up to six relevant passages and send them with the question to Gemini.
-6. **Grounded response:** Gemini is instructed to answer from the supplied excerpts and to say when the document does not contain the answer.
-
-Documents up to 8,000 characters are sent as a whole instead of being chunked and retrieved. If embedding requests are unavailable, the app falls back to keyword-based retrieval.
-
-```mermaid
-flowchart TD
-    A[Open Markdown document] --> B{Document length}
-    B -->|Up to 8000 characters| C[Use full document]
-    B -->|Over 8000 characters| D[Split by headings]
-    D --> E[BM25 keyword ranking]
-    D --> F[Gemini document embeddings]
-    G[User question] --> H[Gemini query embedding]
-    E --> I[Hybrid rank fusion]
-    F --> I
-    H --> I
-    I --> J[Select up to 6 passages]
-    C --> K[Build question context]
-    J --> K
-    K --> L[Gemini generates answer]
-    L --> M[AI chat panel]
-```
-
-**Privacy:** questions, relevant Markdown excerpts and embedding text are sent to Google Gemini APIs when you use AI chat. Do not use this feature with confidential or sensitive documents unless you are comfortable with Google's applicable API terms and data practices. The AI feature requires an internet connection and a working Gemini API key. Core Markdown viewing remains local.
-
----
-
 ## Project structure
 
 Linux V2 files:
@@ -365,8 +316,6 @@ Linux V2 files:
 MD-FILE-VIEWER/
 ├── Linux/
 │   ├── mdviewer.py          # V2 Linux application
-│   ├── chat.py              # Gemini AI chat panel
-│   ├── rag.py               # Heading chunks and hybrid retrieval
 │   ├── chat.py              # AI chat panel (Gemini)
 │   ├── rag.py               # Document chunking and retrieval
 │   ├── mdviewer.svg         # Application icon
@@ -379,7 +328,7 @@ MD-FILE-VIEWER/
 └── README.md                # Repository overview
 ```
 
-The installer copies the application, AI chat and RAG modules, and rendering assets into:
+The installer copies the four runtime files into:
 
 ```text
 ~/.Apps/mdviewer/

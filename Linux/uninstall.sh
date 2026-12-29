@@ -6,6 +6,10 @@ rm -f "$HOME/.Apps/mdviewer"/{mdviewer.py,chat.py,rag.py,mdviewer.svg,mermaid.mi
 rm -rf "$HOME/.Apps/mdviewer"
 rm -rf "$HOME/.config/mdviewer"  # saved Gemini API key
 rm -f "$HOME/.local/share/applications/mdviewer.desktop"
+# Only remove 'md' if MD Viewer created it.
+if grep -qF "# MD Viewer terminal shortcut" "$HOME/.local/bin/md" 2>/dev/null; then
+    rm -f "$HOME/.local/bin/md"
+fi
 
 DESKTOP_DIR=""
 if command -v xdg-user-dir >/dev/null 2>&1; then
