@@ -37,10 +37,10 @@ MD VIEWER turns Markdown source into a readable document with a clean interface.
 |---|---|---|---|
 | Android | V1 and V2 APKs | Kotlin, Android WebView, JavaScript | Mobile Markdown reader with enhanced previews in V2 |
 | Linux | V2 source and installer | Python, PySide6, Qt WebEngine | Full desktop reader with Mermaid, KaTeX and rich previews |
-| Windows | Python source, batch scripts and CI build workflow | Python, PySide6, Qt WebEngine | Desktop reader with core Markdown features |
+| Windows | V2 Python source, bundled Mermaid/KaTeX assets, batch scripts and CI build workflow | Python, PySide6, Qt WebEngine | Feature-rich desktop Markdown reader with diagrams, math and previews |
 | Web | `index.html`, `Web/app.js`, `Web/style.css` | HTML, CSS, JavaScript, marked, highlight.js | Browser-based local Markdown file preview |
 
-**Feature parity:** the editions share the goal of reading Markdown, not a single identical implementation. Linux V2 has the richest desktop Markdown renderer. Android V2 adds mobile link and media previews. Windows currently focuses on core reading features and does not render Mermaid or KaTeX. The Web edition is a smaller browser-based file previewer.
+**Feature parity:** the editions share the goal of reading Markdown, not a single identical implementation. Linux V2 and Windows V2 both provide Mermaid diagrams, KaTeX mathematics and rich Markdown extensions. Android V2 adds mobile link and media previews. The Web edition is a smaller browser-based file previewer.
 
 ## What MD VIEWER does
 
@@ -70,16 +70,16 @@ This table describes the current implementations and documentation in this repos
 | Zoom controls | Yes | Yes | Yes | Yes | — |
 | Tables and task lists | Yes | Yes | Yes | Yes | Yes |
 | Code highlighting | Yes | Yes | Yes | Yes | Yes |
-| Mermaid diagrams | Existing support | Improved support | Yes | No | No |
-| Mathematical rendering / KaTeX | Documented support | Documented support | Yes | No | No |
-| Callouts / admonitions | Renderer-dependent | Renderer-dependent | Yes | No dedicated syntax | No |
-| Highlighted text syntax | Renderer-dependent | Renderer-dependent | Yes | No | No |
-| Definition lists | Renderer-dependent | Renderer-dependent | Yes | No | No |
-| Plain URL detection | Basic | Improved | Yes, optional dependency | Standard Markdown links | Standard Markdown links |
-| Website preview cards | — | Yes | Yes, supported URLs | No | No |
-| GitHub repository previews | — | Yes | Yes | No | No |
-| YouTube previews | Basic | Yes | Yes | No | No |
-| HTML5 video | Basic | Yes | Supported media | Not a dedicated feature | Not documented as a feature |
+| Mermaid diagrams | Existing support | Improved support | Yes | Yes | No |
+| Mathematical rendering / KaTeX | Documented support | Documented support | Yes | Yes | No |
+| Callouts / admonitions | Renderer-dependent | Renderer-dependent | Yes | Yes | No |
+| Highlighted text syntax | Renderer-dependent | Renderer-dependent | Yes | Yes | No |
+| Definition lists | Renderer-dependent | Renderer-dependent | Yes | Yes | No |
+| Plain URL detection | Basic | Improved | Yes, optional dependency | Yes, linkify-it-py | Standard Markdown links |
+| Website preview cards | — | Yes | Yes, supported URLs | Yes, supported URLs | No |
+| GitHub repository previews | — | Yes | Yes | Yes | No |
+| YouTube previews | Basic | Yes | Yes | Yes | No |
+| HTML5 video | Basic | Yes | Supported media | Supported video URLs | Not documented as a feature |
 | Drag and drop | — | — | Yes | Yes | Yes |
 | Automatic reload after disk changes | — | — | Yes | Yes | No |
 | Read-only | Yes | Yes | Yes | Yes | Yes |
@@ -311,42 +311,53 @@ The uninstaller removes the installed MD VIEWER runtime and desktop entry. It do
 
 ## Windows edition
 
-<sub><b>Windows desktop · Python · PySide6 · Qt WebEngine</b></sub>
+<sub><b>Windows V2 · Python · PySide6 · Qt WebEngine</b></sub>
 
-The Windows edition is a read-only desktop reader with a dark/light glass-style interface. It has core navigation and Markdown features, but is **not feature-equivalent to Linux V2**.
+Windows V2 is a read-only desktop Markdown reader with a black glass-style interface. It now includes Mermaid diagrams, KaTeX mathematics, Markdown extensions, Pygments highlighting and supported website/GitHub/YouTube previews.
 
-[Open Windows documentation](Windows/README.md) · [Browse Windows files](Windows/)
+[Open Windows V2 documentation](Windows/README.md) · [Browse Windows source and assets](Windows/)
 
-### Features
+### Windows V2 features
 
-- Open Markdown documents using the file picker or drag and drop.
-- Table-of-contents sidebar with heading navigation.
-- Find text in the current document.
-- Dark and light themes.
-- Zoom in, zoom out and reset.
-- Hide/show the toolbar and sidebar.
-- Automatic file reload after the opened file changes on disk.
-- Relative local image and link paths.
-- External HTTP, HTTPS and mail links open with the Windows default application.
-- Local links to other supported Markdown files can open in MD VIEWER.
+**Reading and navigation**
+- Open Markdown files through the file picker, drag and drop or command-line arguments.
+- Generate a table of contents and navigate to headings.
+- Search within the document with a find overlay.
+- Zoom in, zoom out and reset zoom.
+- Switch between dark and light themes.
+- Hide or show the toolbar and contents sidebar.
+- Automatically reload the opened document after it changes on disk.
+- Open external links using the Windows default application.
+
+**Markdown rendering**
+- Headings, paragraphs, lists, tables and strikethrough.
+- Task lists, footnotes, heading anchors and definition lists.
+- YAML front matter recognition.
 - Pygments syntax highlighting.
-- Tables, strikethrough, task lists, footnotes and heading anchors.
-- Basic raw HTML parsing, with scripts blocked by the generated page's Content Security Policy.
+- GitHub-style callouts: NOTE, TIP, IMPORTANT, WARNING and CAUTION.
+- Highlighted text using `==text==`.
+- Inline and display mathematics rendered with KaTeX.
+- Mermaid fenced code blocks rendered as diagrams.
+- Emoji shortcodes when the `emoji` package is installed.
 
-Supported extensions: `.md`, `.markdown`, `.mdown` and `.mkd`.
+**Rich links and media**
+- Plain URL detection through `linkify-it-py`.
+- Supported website preview cards.
+- Public GitHub repository previews.
+- YouTube thumbnail and destination previews.
+- Supported video URLs and local media handling.
 
-### Important Windows limitations
+Online previews require an internet connection and depend on the destination exposing usable metadata. Some websites may block previews or embedding.
 
-- Mermaid code blocks are **not** rendered as diagrams.
-- KaTeX/MathJax mathematical rendering is **not** implemented.
-- No dedicated callout/admonition, highlighted-text or definition-list extension.
-- No Markdown editing, PDF export or tabbed multi-document interface.
-- Remote images need an internet connection.
-- The portable EXE is not a signed Windows installer.
+### Windows requirements
+
+- Windows 10 or later (64-bit recommended).
+- Python 3.10 or later; the automated build uses Python 3.11.
+- Internet access for the first dependency installation and optional online previews.
 
 ### Run from source
 
-1. Install Python 3 for Windows and enable **Add Python to PATH**.
+1. Install Python 3 and enable **Add Python to PATH**.
 2. Clone or download this repository.
 3. Open the `Windows` directory.
 4. Double-click `start.bat`, or run:
@@ -356,16 +367,15 @@ cd Windows
 .\start.bat
 ```
 
-The launcher checks for Python and installs the packages from `requirements-windows.txt` if needed.
+The launcher installs required packages from `requirements-windows.txt` when the core dependencies are missing.
 
-Manual dependency installation:
+Install dependencies manually:
 
 ```powershell
 py -3 -m pip install -r requirements-windows.txt
-.\start.bat
 ```
 
-Open a document from the command line:
+Open a specific Markdown document:
 
 ```powershell
 .\start.bat "C:\path\to\notes.md"
@@ -373,49 +383,53 @@ Open a document from the command line:
 
 ### Build a portable Windows EXE
 
-On a Windows computer with Python installed:
+Run this inside the `Windows` directory:
 
 ```powershell
-cd Windows
 .\build-exe.bat
 ```
 
-The local build script creates `Windows\dist\MD Viewer.exe` when the build succeeds.
+The local build creates `Windows\\dist\\MD Viewer.exe` when successful. It bundles the icon, Mermaid and KaTeX JavaScript assets.
 
-A GitHub Actions workflow is also included at `.github/workflows/build-windows-exe.yml`. It can be started manually from the repository's **Actions** tab. Download the `MD-Viewer-Windows-Portable` artifact after a successful run. The workflow artifact is temporary and has a configured retention period.
+The GitHub Actions workflow **Build MD Viewer for Windows** can also be started from the repository's Actions tab. It builds the Windows V2 source and uploads the `MD-Viewer-Windows-V2-Portable` artifact, retained for 30 days. It also runs when files under `Windows/` change.
 
-The EXE is unsigned, so Windows SmartScreen or antivirus software may show a warning. Review the source and build before running an executable.
+The portable EXE is unsigned; Windows SmartScreen or antivirus software may display a warning.
 
 ### Windows keyboard shortcuts
 
 | Shortcut | Action |
 |---|---|
 | `Ctrl + O` | Open a Markdown file |
-| `Ctrl + S` | Show or hide the contents sidebar |
-| `Ctrl + T` | Switch dark / light theme |
-| `Ctrl + F` | Focus find in page |
-| `Ctrl + -` | Zoom out |
+| `Ctrl + S` | Show or hide the table of contents |
+| `Ctrl + T` | Switch dark/light theme |
+| `Ctrl + F` | Open or focus find in page |
+| `Escape` | Close find overlay |
 | `Ctrl + =` | Zoom in |
+| `Ctrl + -` | Zoom out |
 | `Ctrl + 0` | Reset zoom |
-| `Ctrl + H` | Hide or show the toolbar |
+| `Ctrl + H` | Show or hide the toolbar |
 
 ### Windows rendering flow
 
 ```mermaid
 flowchart TD
-    A[Windows user] --> B[start.bat]
-    B --> C[Python environment]
-    C --> D[PySide6 application]
-    D --> E[markdown-it-py]
-    E --> F[Pygments highlighting]
-    F --> G[Generated HTML]
-    G --> H[Qt WebEngine]
-    H --> I[Rendered Markdown]
-    J[build-exe.bat or GitHub Actions] --> K[PyInstaller]
-    K --> L[Portable EXE]
+    A[Markdown file] --> B[Windows V2 Python reader]
+    B --> C[markdown-it-py]
+    C --> D{Content}
+    D --> E[Markdown extensions]
+    D --> F[Pygments]
+    D --> G[Mermaid.js]
+    D --> H[KaTeX]
+    D --> I[Link and media previews]
+    E --> J[Generated HTML]
+    F --> J
+    G --> J
+    H --> J
+    I --> J
+    J --> K[Qt WebEngine]
+    K --> L[Rendered document]
+    M[PyInstaller] --> N[Portable Windows EXE]
 ```
-
----
 
 ## Web edition
 
@@ -529,7 +543,7 @@ For the most advanced documented desktop Markdown features, use **Linux V2**. Fo
 
 ### Mermaid example
 
-Linux V2 and Android V2 are the editions documented to render Mermaid diagrams. Windows and Web currently show Mermaid fenced blocks as code/text rather than drawing a diagram.
+Linux V2, Windows V2 and Android V2 are the editions documented to render Mermaid diagrams. The Web edition currently shows Mermaid fenced blocks as code/text rather than drawing a diagram.
 
 ```mermaid
 flowchart LR
@@ -543,7 +557,7 @@ flowchart LR
 ### Mathematical notation
 
 - Linux V2: KaTeX rendering is included.
-- Windows: no KaTeX or MathJax renderer.
+- Windows V2: KaTeX rendering is included.
 - Web: no mathematical renderer is configured.
 - Android: math support is described in the Android documentation as renderer-dependent; do not assume every math expression is supported in every APK.
 
@@ -559,7 +573,7 @@ Link previews and remote media need a network connection. A destination can bloc
 - The Web edition reads the selected file in the browser using FileReader.
 - Linux and Windows load the file selected by the user and render it locally in the desktop application.
 - Android reads documents through Android's document/file access mechanisms.
-- Linux V2 and Android V2 can request external metadata or media for supported previews.
+- Linux V2, Windows V2 and Android V2 can request external metadata or media for supported previews.
 - Remote images, videos, thumbnails, fonts or CDN-hosted scripts/styles may contact their respective hosting services.
 - The Web edition loads `marked` and highlight.js assets from public CDNs in the current HTML.
 - Windows applies a Content Security Policy that blocks scripts embedded in Markdown content. Do not assume arbitrary embedded HTML/JavaScript is supported across all editions.
@@ -585,7 +599,9 @@ MD-FILE-VIEWER/
 │   ├── uninstall.sh           # Linux uninstaller
 │   └── README.md              # Linux guide
 ├── Windows/
-│   ├── mdviewer.py            # Windows desktop application
+│   ├── mdviewer.py            # Windows V2 desktop application
+│   ├── mermaid.min.js         # Windows Mermaid diagram library
+│   ├── katex.min.js           # Windows KaTeX math library
 │   ├── requirements-windows.txt
 │   ├── start.bat              # Source launcher
 │   ├── build-exe.bat          # Local PyInstaller build
@@ -615,8 +631,8 @@ MD-FILE-VIEWER/
 | Installer says a file is missing | Linux | Clone/download the complete repository and keep the Linux runtime files together. |
 | Linux installer rejects sudo | Linux | Run `bash Linux/install.sh` as your normal user. |
 | Linux package manager cannot find a package | Linux | Refresh APT, DNF or Pacman metadata for your distribution, then retry. |
-| Mermaid appears as code | Linux | Confirm `Linux/mermaid.min.js` is present beside `mdviewer.py`. |
-| Math is not rendered | Linux | Confirm `Linux/katex.min.js` is present and use supported dollar-delimited syntax. |
+| Mermaid appears as code | Linux / Windows | Confirm the platform's `mermaid.min.js` is beside `mdviewer.py`. |
+| Math is not rendered | Linux / Windows | Confirm the platform's `katex.min.js` is beside `mdviewer.py` and use supported dollar-delimited syntax. |
 | Python was not found | Windows | Install Python 3 and enable Add Python to PATH. |
 | Windows EXE shows a warning | Windows | The build is unsigned; verify the source/build before running. |
 | Markdown file does not open in Web | Web | Use a supported extension and select the file through the browser picker. |
