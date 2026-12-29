@@ -82,6 +82,8 @@ This table describes the current implementations and documentation in this repos
 | HTML5 video | Basic | Yes | Supported media | Supported video URLs | Not documented as a feature |
 | Drag and drop | — | — | Yes | Yes | Yes |
 | Automatic reload after disk changes | — | — | Yes | Yes | No |
+| Gemini AI chat | — | — | Yes (Gemini API) | No | No |
+| RAG over open Markdown | — | — | Yes (hybrid retrieval) | No | No |
 | Read-only | Yes | Yes | Yes | Yes | Yes |
 
 A dash means the feature is not listed as part of that edition's documented feature set. It does not necessarily mean the underlying platform could never support it.
@@ -147,8 +149,7 @@ Preview information is not guaranteed for every URL. It can depend on internet a
 ### Android architecture
 
 ```mermaid
-flowchart TD
-    A[Android user] --> B[MD VIEWER Kotlin app]
+flowchart TD    A[Android user] --> B[MD VIEWER Kotlin app]
     B --> C[Choose Markdown document]
     C --> D[Markdown processing]
     D --> E[HTML document]
@@ -173,7 +174,7 @@ flowchart TD
 
 <sub><b>Linux V2 · Python · PySide6 · Qt WebEngine</b></sub>
 
-Linux V2 is the most feature-rich desktop implementation in this repository. It includes a black glass-style interface, a resizable table-of-contents sidebar, document search, rich Markdown extensions and locally bundled diagram/math libraries.
+Linux V2 is the most feature-rich desktop implementation in this repository. It includes a black glass-style interface, a resizable table-of-contents sidebar, document search, rich Markdown extensions, locally bundled diagram/math libraries, and optional Google Gemini AI chat with RAG. Gemini integration is Linux-only; it is not included in the Android, Windows or Web editions.
 
 [Open Linux documentation](Linux/README.md) · [Browse Linux files](Linux/)
 
@@ -261,6 +262,37 @@ Linux/
 └── katex.min.js
 ```
 
+### Linux V2 Gemini AI integration (Linux only)
+
+Linux V2 adds an optional Gemini-powered chat panel for asking questions about the Markdown document currently open in the viewer.
+
+- Open the panel with `Ctrl + Shift + A`.
+- Connect a key using `/connect`; create a key at [Google AI Studio](https://aistudio.google.com/apikey).
+- Use `/help` for setup instructions and `/use` to check the key and session usage.
+- The key is saved at `~/.config/mdviewer/gemini_key` with user-only file permissions.
+- Short documents (up to 8,000 characters) are supplied as a whole.
+- Longer documents use RAG: heading-based chunks, BM25-style keyword ranking, Gemini embeddings, hybrid rank fusion and up to six selected passages.
+- If Gemini embeddings are unavailable, keyword retrieval is used as a fallback.
+
+```mermaid
+flowchart TD
+    A[Open Markdown] --> B{Length}
+    B -->|Up to 8000 characters| C[Full document context]
+    B -->|Long document| D[Heading-based chunks]
+    D --> E[Keyword ranking]
+    D --> F[Gemini embeddings]
+    G[Question] --> H[Query embedding]
+    E --> I[Hybrid retrieval]
+    F --> I
+    H --> I
+    I --> J[Relevant passages]
+    C --> K[Gemini API]
+    J --> K
+    K --> L[AI chat answer]
+```
+
+**Privacy note:** when AI chat is used, the question and document text/excerpts needed for retrieval and generation are sent to Google Gemini APIs. Do not use it with confidential documents unless you have reviewed Google's applicable API terms and data practices. Gemini AI is optional; the Linux Markdown reader works without an API key.
+
 ### Linux keyboard shortcuts
 
 | Shortcut | Action |
@@ -269,6 +301,7 @@ Linux/
 | `Ctrl + H` | Show or hide the top toolbar |
 | `Ctrl + S` | Show or hide the table of contents |
 | `Ctrl + T` | Switch dark / light theme |
+| `Ctrl + Shift + A` | Open or close Gemini AI chat |
 | `Ctrl + F` | Open find in page |
 | `Esc` | Close find in page |
 | `Ctrl + =` | Zoom in |
@@ -318,7 +351,6 @@ Windows V2 is a read-only desktop Markdown reader with a black glass-style inter
 [Open Windows V2 documentation](Windows/README.md) · [Browse Windows source and assets](Windows/)
 
 ### Windows V2 features
-
 **Reading and navigation**
 - Open Markdown files through the file picker, drag and drop or command-line arguments.
 - Generate a table of contents and navigate to headings.
@@ -512,12 +544,11 @@ flowchart TD
 | Platform | Main technologies |
 |---|---|
 | Android | Kotlin, Android SDK, Android WebView, JavaScript, HTML, CSS, Mermaid.js |
-| Linux | Python 3, PySide6, Qt WebEngine, markdown-it-py, mdit-py-plugins, Pygments, Mermaid.js, KaTeX |
+| Linux | Python 3, PySide6, Qt WebEngine, markdown-it-py, mdit-py-plugins, Pygments, Mermaid.js, KaTeX, Google Gemini API, hybrid RAG |
 | Windows | Python 3, PySide6, Qt WebEngine, markdown-it-py, mdit-py-plugins, Pygments, PyInstaller |
 | Web | HTML5, CSS, JavaScript, marked, highlight.js, browser FileReader and localStorage |
 
 ### Document lifecycle
-
 ```mermaid
 sequenceDiagram
     actor Reader
@@ -572,6 +603,7 @@ Link previews and remote media need a network connection. A destination can bloc
 - The desktop and Web editions are designed for reading local documents, not uploading them to a MD VIEWER account.
 - The Web edition reads the selected file in the browser using FileReader.
 - Linux and Windows load the file selected by the user and render it locally in the desktop application.
+- **Linux V2 AI exception:** when Gemini chat is used, the user's question and relevant document content are sent to Google's Gemini API for embeddings and answer generation. The Gemini API key is stored locally in the user's config directory. Android, Windows and Web do not include this Gemini RAG integration.
 - Android reads documents through Android's document/file access mechanisms.
 - Linux V2, Windows V2 and Android V2 can request external metadata or media for supported previews.
 - Remote images, videos, thumbnails, fonts or CDN-hosted scripts/styles may contact their respective hosting services.
@@ -592,6 +624,8 @@ MD-FILE-VIEWER/
 │   └── README.md              # Android feature and version guide
 ├── Linux/
 │   ├── mdviewer.py            # Linux V2 application
+│   ├── chat.py                # Linux-only Gemini AI chat
+│   ├── rag.py                 # Linux-only RAG chunking and retrieval
 │   ├── mdviewer.svg           # Linux app icon
 │   ├── mermaid.min.js         # Local Mermaid library
 │   ├── katex.min.js           # Local KaTeX library
