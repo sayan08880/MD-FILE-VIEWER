@@ -1,6 +1,6 @@
 @echo off
 setlocal EnableDelayedExpansion
-REM Build a portable single-file MD Viewer.exe with PyInstaller (Windows V2)
+REM Build a portable single-file MD Viewer.exe with PyInstaller (Windows V2 + AI/RAG)
 REM Run this on Windows after installing Python 3.
 
 set "SCRIPT_DIR=%~dp0"
@@ -23,6 +23,7 @@ echo Building MD Viewer.exe (this may take several minutes)...
   --add-data "mdviewer.svg;." ^
   --add-data "mermaid.min.js;." ^
   --add-data "katex.min.js;." ^
+  --hidden-import chat --hidden-import local --hidden-import rag ^
   mdviewer.py
 
 if %ERRORLEVEL% neq 0 goto :error

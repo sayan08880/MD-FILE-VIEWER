@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""MD Viewer - a view-only Markdown reader built on Qt WebEngine.
+"""MDViewer - a view-only Markdown reader built on Qt WebEngine.
 
 Arch:   bash install.sh               (installs into ~/.Apps/mdviewer)
 Run:    python mdviewer.py [file.md]
@@ -31,16 +31,20 @@ from pygments.formatters import HtmlFormatter
 from pygments.lexers import TextLexer, get_lexer_by_name
 from pygments.util import ClassNotFound
 from PySide6.QtNetwork import QNetworkAccessManager, QNetworkReply, QNetworkRequest
-from PySide6.QtCore import (QByteArray, QEasingCurve, QFileSystemWatcher, QSize, Qt, QTimer,
-                            QUrl, QVariantAnimation)
+from PySide6.QtCore import (QByteArray, QEasingCurve, QFileSystemWatcher, QPointF, QRect,
+                            QPoint, QSize, Qt, QTimer, QUrl, QVariantAnimation)
+from PySide6.QtGui import QGuiApplication
 from PySide6.QtGui import (QAction, QColor, QDesktopServices, QIcon, QKeySequence,
-                           QLinearGradient, QPainter, QPalette, QPixmap, QRadialGradient)
+                           QLinearGradient, QPainter, QPalette, QPixmap, QPolygonF,
+                           QRadialGradient)
+from PySide6.QtQuickWidgets import QQuickWidget
 from PySide6.QtWebEngineCore import (QWebEnginePage, QWebEngineScript,
                                      QWebEngineSettings)
 from PySide6.QtWebEngineWidgets import QWebEngineView
-from PySide6.QtWidgets import (QApplication, QFileDialog, QFrame, QHBoxLayout, QLineEdit,
-                               QMainWindow, QMessageBox, QSplitter, QToolButton, QToolTip,
-                               QTreeWidget, QTreeWidgetItem, QVBoxLayout, QWidget)
+from PySide6.QtWidgets import (QApplication, QFileDialog, QFrame, QHBoxLayout, QLabel, QLineEdit,
+                               QMainWindow, QMessageBox, QSizePolicy, QSplitter, QToolButton, QToolTip,
+                               QTreeWidget, QTreeWidgetItem,
+                               QTreeWidgetItemIterator, QVBoxLayout, QWidget)
 
 try:
     import linkify_it  # noqa: F401  (used by markdown-it)
@@ -50,6 +54,8 @@ try:
     import emoji
 except ImportError:
     emoji = None
+
+from chat import ChatPanel
 
 APP_ICON = Path(__file__).resolve().with_name("mdviewer.svg")
 EXTENSIONS = {".md", ".markdown", ".mdown", ".mkd"}
@@ -77,7 +83,11 @@ ICONS = {
     "Zoom out": '<circle cx="11" cy="11" r="7"/><path d="M8 11h6M16.5 16.5 21 21"/>',
     "Zoom in": '<circle cx="11" cy="11" r="7"/><path d="M8 11h6M11 8v6M16.5 16.5 21 21"/>',
     "Reset": '<path d="M4 12a8 8 0 1 0 2.5-5.8M4 4v5h5"/>',
+    "AI chat": '<path d="M4 5h16v11H9l-5 4z"/><path d="M8 9h8M8 12h5"/>',
     "Hide bar": '<path d="M6 14l6-6 6 6"/>',
+    "Previous": '<path d="M6 15l6-6 6 6"/>',
+    "Next": '<path d="M6 9l6 6 6-6"/>',
+    "Close": '<path d="M6 6l12 12M18 6 6 18"/>',
 }
 
 
@@ -121,6 +131,167 @@ class GlassButton(QToolButton):
         super().leaveEvent(event)
 
 
+SLIDE_MS = 320  # panels and top bar
+INTRO_MS = 380  # window opening
+OUTRO_MS = 220  # window closing
+SETTLE_MS = 110  # time for the web page to draw at a new width
+
+
+class Veil(QWidget):
+    """Zooms and fades a still picture of the window, for opening and closing.
+
+    Moving one picture is cheap, so it stays smooth. The transparent web view
+    always draws above other widgets, so it is moved aside meanwhile.
+    """
+
+    def __init__(self, window):
+        super().__init__(window)
+        self.window_ = window
+        self.setAttribute(Qt.WA_TransparentForMouseEvents)
+        self.shot = None
+        self.level = 0.0
+        self.after = None
+        self.anim = QVariantAnimation(self)
+        self.anim.valueChanged.connect(self.step)
+        self.anim.finished.connect(self.done)
+        self.hide()
+
+    def cover(self, shot, level):
+        self.anim.stop()
+        self.shot, self.level, self.after = shot, level, None
+        self.window_.holder.park(True)
+        self.setGeometry(self.window_.rect())
+        self.show()
+        self.raise_()
+        self.update()
+
+    def run(self, end, duration, curve, after=None):
+        self.anim.stop()
+        self.after = after
+        self.anim.setDuration(duration)
+        self.anim.setEasingCurve(curve)
+        self.anim.setStartValue(float(self.level))
+        self.anim.setEndValue(float(end))
+        self.anim.start()
+
+    def step(self, level):
+        self.level = level
+        # Fades the frame too. Wayland has no window opacity, so skip it there.
+        if not QGuiApplication.platformName().startswith("wayland"):
+            self.window_.setWindowOpacity(level)
+        self.update()
+
+    def done(self):
+        after, self.after = self.after, None
+        if after:
+            after()
+
+    def finish(self):
+        self.hide()
+        self.shot = None
+        self.window_.holder.park(False)
+
+    def paintEvent(self, event):
+        p = QPainter(self)
+        self.window_.paint_background(p)
+        if self.shot is None:
+            return
+        p.setRenderHint(QPainter.SmoothPixmapTransform)
+        p.setOpacity(max(0.0, min(1.0, self.level)))
+        scale = 0.94 + 0.06 * self.level  # grows from 94% to full size
+        p.translate(self.width() / 2, self.height() / 2)
+        p.scale(scale, scale)
+        p.translate(-self.width() / 2, -self.height() / 2)
+        p.drawPixmap(self.rect(), self.shot)
+
+
+class ViewHolder(QWidget):
+    """Holds the web view, and shows a still picture of it while panels slide.
+
+    The page is drawn by another process, which lags behind a moving or
+    resizing view, so its text shakes. Instead the live page takes its final
+    width out of sight, and a picture of it stays still while the panels move.
+    """
+
+    def __init__(self, view):
+        super().__init__()
+        self.view = view
+        self.picture = None  # set while a panel is sliding
+        self.picture_x = 0   # where the picture stays, in window coordinates
+        self.hidden_width = 0
+        self.parked = False  # True: moved aside for the open/close animation
+        view.setParent(self)
+
+    def take(self):
+        """A picture of the page as it is now, keeping its transparency."""
+        image = self.view.findChild(QQuickWidget).grabFramebuffer()
+        image.setDevicePixelRatio(self.devicePixelRatioF())
+        return image
+
+    def freeze(self, picture, x, hidden_width):
+        self.picture, self.picture_x, self.hidden_width = picture, x, max(1, hidden_width)
+        self.place()
+        self.update()
+
+    def thaw(self):
+        self.picture, self.hidden_width = None, 0
+        self.place()
+        self.update()
+
+    def park(self, parked):
+        self.parked = parked
+        self.place()
+
+    def place(self):
+        width = self.hidden_width or self.width()
+        away = self.parked or self.picture is not None
+        self.view.setGeometry(self.width() + 1 if away else 0, 0, width, self.height())
+
+    def paintEvent(self, event):
+        if self.picture is not None and not self.parked:
+            x = self.picture_x - self.mapTo(self.window(), QPoint(0, 0)).x()
+            QPainter(self).drawImage(x, 0, self.picture)
+
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        self.place()
+
+
+class TocTree(QTreeWidget):
+    """Contents tree that marks the selected row with a deep blue arrow."""
+
+    ARROW = "#1d4ed8"
+
+    def drawRow(self, painter, option, index):
+        if not self.selectionModel().isSelected(index):
+            super().drawRow(painter, option, index)
+            return
+        # Keep the selection background off the indent area, left of the title.
+        row = QRect(option.rect)
+        row.setLeft(self.visualRect(index).x())
+        painter.save()
+        painter.setClipRect(row)
+        super().drawRow(painter, option, index)
+        painter.restore()
+
+    def drawBranches(self, painter, rect, index):
+        if not self.selectionModel().isSelected(index):
+            super().drawBranches(painter, rect, index)
+            return
+        # A triangle whose tip points at the highlighted title.
+        tip_x = rect.x() + rect.width()
+        mid_y = rect.y() + rect.height() / 2
+        painter.save()
+        painter.setClipping(False)  # drawRow clipped out this area
+        painter.setRenderHint(QPainter.Antialiasing)
+        painter.setPen(Qt.NoPen)
+        painter.setBrush(QColor(self.ARROW))
+        painter.drawPolygon(QPolygonF([QPointF(tip_x - 11, mid_y - 7),
+                                       QPointF(tip_x - 1, mid_y),
+                                       QPointF(tip_x - 11, mid_y + 7)]))
+        painter.restore()
+
+
 def stylesheet(t):
     top = t["sheen"]
     glass = (f"background: qlineargradient(x1:0,y1:0,x2:0,y2:1, stop:0 {top},"
@@ -136,7 +307,7 @@ QToolButton:pressed {{ background: {t['hover']}; }}
 QLineEdit {{ background: {t['glass']}; border: 1px solid {t['edge']};
   border-radius: 14px; padding: 7px 14px; }}
 QLineEdit:hover, QLineEdit:focus {{ border-color: {t['accent']}; }}
-QLineEdit#find {{ background: {t['panel']}; border: 1px solid {t['accent']}; padding: 11px 18px; font-size: 15px; }}
+QLineEdit#find {{ background: {t['panel']}; border: 1px solid {t['accent']}; padding: 6px 14px; }}
 QTreeWidget {{ background: transparent; border: none; outline: 0; }}
 QTreeWidget::item {{ padding: 5px 6px; border-radius: 9px; }}
 QTreeWidget::item:hover {{ background: {t['hover']}; color: {t['accent']}; }}
@@ -146,6 +317,7 @@ QHeaderView::section {{ background: transparent; border: none; padding: 6px;
   color: {t['muted']}; font-weight: bold; }}
 QSplitter::handle {{ background: transparent; }}
 QStatusBar {{ background: transparent; color: {t['muted']}; }}
+QTextBrowser {{ background: transparent; border: none; }}
 QScrollBar:vertical {{ background: transparent; width: 9px; }}
 QScrollBar::handle:vertical {{ background: {t['edge']}; border-radius: 4px; min-height: 30px; }}
 QScrollBar::add-line, QScrollBar::sub-line {{ width: 0; height: 0; }}
@@ -200,8 +372,30 @@ ENHANCE_JS = r"""
       }
     }
   }
-  if (%(scroll)s) window.scrollTo(0, %(scroll)s);
+  if (%(scroll)s) window.scrollTo({top: %(scroll)s, behavior: "instant"});
 })();
+"""
+
+
+# Finds the heading of the section now being read.
+CURRENT_HEADING_JS = r"""
+(() => {
+  const heads = [...document.querySelectorAll("h1[id],h2[id],h3[id],h4[id],h5[id],h6[id]")];
+  if (!heads.length) return "";
+  // Short last sections never reach the top, so handle the end of the page.
+  if (window.scrollY > 0 &&
+      window.innerHeight + window.scrollY >= document.documentElement.scrollHeight - 2) {
+    const picked = document.getElementById(decodeURIComponent(location.hash.slice(1)));
+    const box = picked && picked.getBoundingClientRect();
+    return box && box.top >= 0 && box.top < window.innerHeight ? picked.id : heads.at(-1).id;
+  }
+  let current = heads[0];
+  for (const h of heads) {
+    if (h.getBoundingClientRect().top > 80) break;
+    current = h;
+  }
+  return current.id;
+})()
 """
 
 
@@ -453,18 +647,23 @@ def absolutize(body, folder):
     return re.sub(r'\b(src|href)="([^"]*)"', fix, body)
 
 
-def build_page(body, theme):
+def build_page(body, theme, fade=False):
     t = THEMES[theme]
     code_css = HtmlFormatter(style=t["style"]).get_style_defs("pre.code")
     box = "#000000" if theme == "dark" else "rgba(255,255,255,.55)"
     line = "rgba(255,255,255,.16)" if theme == "dark" else "rgba(80,90,140,.2)"
+    row, stripe = (("#000000", "#161b22") if theme == "dark"
+                   else ("rgba(255,255,255,.6)", "rgba(140,150,185,.18)"))
+    enter = ("@keyframes enter { from { opacity:0; transform:translateY(10px); } }\n"
+             "body { animation:enter .32s cubic-bezier(.22,.61,.36,1); }") if fade else ""
     # CSP blocks any script hidden inside an untrusted .md file.
     return f"""<!DOCTYPE html><html><head><meta charset="utf-8">
 <meta http-equiv="Content-Security-Policy"
  content="default-src 'none'; img-src file: https: http: data:; media-src data: https: http:; style-src 'unsafe-inline'">
 <style>
 {code_css}
-html {{ background:transparent; color-scheme:{theme}; }}
+html {{ background:transparent; color-scheme:{theme}; scroll-behavior:smooth; }}
+{enter}
 ::-webkit-scrollbar {{ width:9px; height:9px; background:transparent; }}
 ::-webkit-scrollbar-thumb {{ background:rgba(140,150,190,.4); border-radius:9px; }}
 h1:hover,h2:hover,h3:hover {{ color:{t['accent']}; transition:color .2s; }}
@@ -488,7 +687,8 @@ table {{ border:1px solid {line}; }}
 th,td {{ border:solid {line}; border-width:0 1px 1px 0; padding:6px 13px; }}
 tr > :last-child {{ border-right:0; }}
 tbody tr:last-child td {{ border-bottom:0; }}
-th, tr:nth-child(even) td {{ background:{box}; }}
+th, td {{ background:{row}; }}
+tbody tr:nth-child(even) td {{ background:{stripe}; }}
 hr {{ border:0; border-top:2px solid {line}; margin:2em 0; }}
 .media {{ margin:1em 0; }}
 video {{ width:100%; max-height:70vh; border-radius:14px; border:1px solid {line}; }}
@@ -564,12 +764,18 @@ class Viewer(QMainWindow):
         self.view.page().setBackgroundColor(Qt.transparent)
         self.view.settings().setAttribute(
             QWebEngineSettings.LocalContentCanAccessRemoteUrls, True)
+        self.view.settings().setAttribute(QWebEngineSettings.ScrollAnimatorEnabled, True)
         self.view.loadFinished.connect(self.restore_scroll)
 
-        self.toc = QTreeWidget()
+        self.toc = TocTree()
         self.toc.setHeaderLabel("Contents")
         self.toc.setMouseTracking(True)
         self.toc.itemClicked.connect(self.jump)
+
+        # Move the arrow along as the document scrolls (at most every 80 ms).
+        self.spy_timer = QTimer(self, singleShot=True, interval=80)
+        self.spy_timer.timeout.connect(self.find_current_heading)
+        self.view.page().scrollPositionChanged.connect(self.queue_heading_check)
 
         def glass(child, margin):
             frame = QFrame(objectName="glass")
@@ -586,13 +792,28 @@ class Viewer(QMainWindow):
         self.side_open = False
         self.side_width = 240
         self.side_anim = QVariantAnimation(self)
-        self.side_anim.setDuration(250)
-        self.side_anim.setEasingCurve(QEasingCurve.InOutCubic)
-        self.side_anim.valueChanged.connect(self.side.setFixedWidth)
+        self.side_anim.setDuration(SLIDE_MS)
+        self.side_anim.setEasingCurve(QEasingCurve.OutCubic)
+        self.side_anim.valueChanged.connect(self.side_step)
         self.side_anim.finished.connect(self.sidebar_done)
-        split.addWidget(glass(self.view, 8))
+        self.holder = ViewHolder(self.view)
+        self.page_frame = glass(self.holder, 8)
+        split.addWidget(self.page_frame)
         split.setStretchFactor(1, 1)
-        split.setSizes([240, 860])
+        self.chat = ChatPanel(self.document_text)
+        split.addWidget(self.chat)
+        split.setCollapsible(2, False)
+        split.setStretchFactor(2, 0)
+        split.setSizes([240, 860, 360])
+        self.chat.hide()  # Ctrl+Shift+A shows it
+        self.chat_open = False
+        self.chat_width = 360
+        self.chat_anim = QVariantAnimation(self)
+        self.chat_anim.setDuration(SLIDE_MS)
+        self.chat_anim.setEasingCurve(QEasingCurve.OutCubic)
+        self.split = split
+        self.chat_anim.valueChanged.connect(self.chat_step)
+        self.chat_anim.finished.connect(self.chat_done)
 
         central = QWidget()
         self.column = QVBoxLayout(central)
@@ -607,7 +828,20 @@ class Viewer(QMainWindow):
         self.reload_timer.timeout.connect(lambda: self.render(keep_scroll=True))
         self.watcher.fileChanged.connect(lambda _: self.reload_timer.start())
 
+        self.waiting = []  # slides that start once the page is ready
+        self.slide_timer = QTimer(self, singleShot=True, interval=SETTLE_MS)
+        self.slide_timer.timeout.connect(self.start_slides)
         self.build_toolbar()
+        self.bar_open = True
+        self.bar_anim = QVariantAnimation(self)
+        self.bar_anim.setDuration(SLIDE_MS)
+        self.bar_anim.setEasingCurve(QEasingCurve.OutCubic)
+        self.bar_anim.valueChanged.connect(self.bar.setMaximumHeight)
+        self.bar_anim.finished.connect(self.bar_done)
+        self.veil = Veil(self)
+        self.intro_pending = False
+        self.closing = False
+        self.view.loadFinished.connect(self.page_ready)
         # The bottom bar only takes space while it has something to say.
         status = self.statusBar()
         status.setSizeGripEnabled(False)
@@ -615,7 +849,7 @@ class Viewer(QMainWindow):
         status.hide()
         self.setAcceptDrops(True)
         self.resize(1100, 760)
-        self.setWindowTitle("MD Viewer")
+        self.setWindowTitle("MDViewer")
         self.apply_theme()
         self.render()
         if self.missing:
@@ -649,21 +883,61 @@ class Viewer(QMainWindow):
         button("Zoom out", "Ctrl+-", lambda: self.zoom(-0.1))
         button("Zoom in", "Ctrl+=", lambda: self.zoom(0.1))
         button("Reset", "Ctrl+0", lambda: self.view.setZoomFactor(1.0))
+        button("AI chat", "Ctrl+Shift+A", self.toggle_chat)
         row.addStretch()
-        self.search = QLineEdit(self, placeholderText="Find in page (Esc to close)")
-        self.search.setObjectName("find")
-        self.search.setFixedWidth(420)
-        self.search.hide()
-        self.search.textChanged.connect(self.view.findText)
-        self.search.returnPressed.connect(lambda: self.view.findText(self.search.text()))
         button("Hide bar", "Ctrl+H", self.toggle_bar)
         shortcut("Ctrl+F", self.focus_search)
         shortcut("Esc", self.close_search)
         self.column.insertWidget(0, self.bar)
+        self.build_find_bar()
+
+    def build_find_bar(self):
+        """A row above the page: text can never be drawn over it there."""
+        self.find_bar = QWidget()
+        self.find_bar.setSizePolicy(QSizePolicy.Preferred, QSizePolicy.Fixed)
+        row = QHBoxLayout(self.find_bar)
+        row.setContentsMargins(0, 0, 0, 4)
+        row.setSpacing(4)
+        row.addStretch()
+        self.search = QLineEdit(placeholderText="Find in page")
+        self.search.setObjectName("find")
+        self.search.setMaximumWidth(320)
+        self.search.textChanged.connect(lambda _: self.find())
+        self.search.returnPressed.connect(
+            lambda: self.find(bool(QGuiApplication.keyboardModifiers() & Qt.ShiftModifier)))
+        row.addWidget(self.search, 1)
+        self.matches = QLabel()
+        self.matches.setMinimumWidth(52)
+        self.matches.setAlignment(Qt.AlignCenter)
+        row.addWidget(self.matches)
+        for name, tip, slot in (("Previous", "Shift+Enter", lambda: self.find(True)),
+                                ("Next", "Enter", self.find),
+                                ("Close", "Esc", self.close_search)):
+            b = GlassButton(name)
+            b.setToolTip(f"{name} ({tip})")
+            b.clicked.connect(lambda _=False, f=slot: f())
+            row.addWidget(b)
+            self.buttons.append(b)
+        self.page_frame.layout().insertWidget(0, self.find_bar)
+        self.find_bar.hide()
+        self.view.page().findTextFinished.connect(self.show_matches)
+
+    def find(self, backward=False):
+        if self.find_bar.isHidden():
+            return
+        flags = QWebEnginePage.FindBackward if backward else QWebEnginePage.FindFlag(0)
+        self.view.findText(self.search.text(), flags)
+        if not self.search.text():
+            self.matches.clear()
+
+    def show_matches(self, result):
+        if self.search.text():
+            self.matches.setText(f"{result.activeMatch()}/{result.numberOfMatches()}")
 
     def toggle_sidebar(self):
         """Slide the sidebar; pressing again halfway simply turns it around."""
-        running = self.side_anim.state() == QVariantAnimation.Running
+        running = (self.side_anim.state() == QVariantAnimation.Running
+                   or self.side_anim in self.waiting)
         self.side_anim.stop()
         if self.side_open and not running and self.side.width() > 1:
             self.side_width = self.side.width()  # remember a dragged width
@@ -671,9 +945,16 @@ class Viewer(QMainWindow):
         self.side_open = not self.side_open
         self.side.setFixedWidth(start)
         self.side.show()
-        self.side_anim.setStartValue(start)
-        self.side_anim.setEndValue(self.side_width if self.side_open else 1)
-        self.side_anim.start()
+        # The list keeps its width, so titles do not re-cut on every frame.
+        self.toc.setMinimumWidth(max(self.side_width - 18, 0))
+        self.slide(self.side_anim, start, self.side_width if self.side_open else 1)
+
+    def side_step(self, width):
+        """Give the sidebar its space explicitly; the splitter may have it at zero."""
+        self.side.setFixedWidth(width)
+        chat = 0 if self.chat.isHidden() else self.split.sizes()[2]
+        self.split.setSizes([width, max(self.split.width() - width - chat, 0), chat])
+        self.holder.update()
 
     def sidebar_done(self):
         if not self.side_open:
@@ -681,41 +962,169 @@ class Viewer(QMainWindow):
         # Let the splitter handle resize it again.
         self.side.setMinimumWidth(0)
         self.side.setMaximumWidth(16777215)
+        self.toc.setMinimumWidth(0)
+        QTimer.singleShot(0, self.end_slide)
+        if self.side_open:
+            self.queue_heading_check()
+
+    def toggle_chat(self):
+        """Slide the AI panel in from the right."""
+        running = (self.chat_anim.state() == QVariantAnimation.Running
+                   or self.chat_anim in self.waiting)
+        self.chat_anim.stop()
+        if self.chat_open and not running and self.chat.width() > 1:
+            self.chat_width = self.chat.width()  # remember a dragged width
+        start = 1 if self.chat.isHidden() else self.chat.width()
+        self.chat_open = not self.chat_open
+        self.chat.slide_width = self.chat_width
+        self.chat.setFixedWidth(start)
+        self.chat.show()
+        self.slide(self.chat_anim, start, self.chat_width if self.chat_open else 1)
+
+    def chat_step(self, width):
+        """Keep the panel against the right edge, so its left edge does the moving."""
+        self.chat.setFixedWidth(width)
+        side = self.split.sizes()[0]
+        self.split.setSizes([side, max(self.split.width() - side - width, 0), width])
+        self.holder.update()
+
+    def chat_done(self):
+        if not self.chat_open:
+            self.chat.hide()
+            self.view.setFocus()
+        self.chat.slide_width = 0
+        self.chat.setMinimumWidth(280)
+        self.chat.setMaximumWidth(16777215)
+        self.chat.content.setGeometry(self.chat.rect())
+        QTimer.singleShot(0, self.end_slide)
+        if self.chat_open:
+            self.chat.input.setFocus()
+
+    def final_page(self):
+        """x and width the page will have when the panels stop moving."""
+        handle = self.split.handleWidth()
+        left = self.side_width + handle if self.side_open else 0
+        right = self.chat_width + handle if self.chat_open else 0
+        inset = self.holder.x()  # frame border and margin around the page
+        x = self.split.mapTo(self, QPoint(0, 0)).x() + left + inset
+        return x, self.split.width() - left - right - 2 * inset
+
+    def slide(self, anim, start, end):
+        """Open or close a panel in one step: resizing it frame by frame shook the page text."""
+        side = anim is self.side_anim
+        (self.side_step if side else self.chat_step)(end)
+        (self.sidebar_done if side else self.chat_done)()
+
+    def start_slides(self):
+        x, width = self.final_page()
+        self.holder.freeze(self.holder.take(), x, width)
+        waiting, self.waiting = self.waiting, []
+        for anim in waiting:
+            anim.start()
+
+    def end_slide(self):
+        """Show the live page again once nothing is moving."""
+        moving = any(a.state() == QVariantAnimation.Running
+                     for a in (self.side_anim, self.chat_anim))
+        if not moving and not self.waiting:
+            self.holder.thaw()
+
+    def document_text(self):
+        if self.path is None:
+            return None, ""
+        try:
+            return self.path, self.path.read_text(encoding="utf-8-sig", errors="replace")
+        except OSError:
+            return self.path, ""
 
     def toggle_bar(self):
-        show = self.bar.isHidden()
-        self.bar.setVisible(show)
-        if not show:
+        """Fold the top bar up or down."""
+        self.bar_anim.stop()
+        full = self.bar.sizeHint().height()
+        start = 0 if self.bar.isHidden() else min(self.bar.height(), full)
+        self.bar_open = not self.bar_open
+        self.bar.setMinimumHeight(0)
+        self.bar.setMaximumHeight(start)
+        self.bar.show()
+        self.bar_anim.setStartValue(start)
+        self.bar_anim.setEndValue(full if self.bar_open else 0)
+        self.bar_anim.start()
+        if not self.bar_open:
             self.view.setFocus()
             self.statusBar().showMessage("Top bar hidden. Press Ctrl+H to show it.", 4000)
 
+    def bar_done(self):
+        if not self.bar_open:
+            self.bar.hide()
+        self.bar.setMaximumHeight(16777215)
+
     def focus_search(self):
-        self.search.adjustSize()
-        self.center_search()
-        self.search.show()
-        self.search.raise_()
+        self.find_bar.show()
         self.search.setFocus()
         self.search.selectAll()
-        self.view.findText(self.search.text())
+        self.find()
 
     def close_search(self):
-        if self.search.isHidden():
+        if self.find_bar.isHidden():
             return
-        self.search.hide()
+        self.find_bar.hide()
+        self.matches.clear()
         self.view.findText("")  # clear the highlights
         self.view.setFocus()
 
-    def center_search(self):
-        self.search.move((self.width() - self.search.width()) // 2,
-                         (self.height() - self.search.height()) // 2)
-
     def resizeEvent(self, event):
         super().resizeEvent(event)
-        self.center_search()
+        if hasattr(self, "veil"):
+            self.veil.setGeometry(self.rect())
+
+    # ---- opening and closing ----
+    def prepare_intro(self):
+        """Call before show(): stay blank until the page has something to draw."""
+        self.intro_pending = True
+        self.veil.cover(None, 0.0)
+        if not QGuiApplication.platformName().startswith("wayland"):
+            self.setWindowOpacity(0.0)
+        QTimer.singleShot(900, self.play_intro)  # in case the page is slow
+
+    def snapshot(self):
+        hidden = self.veil.isHidden()
+        self.veil.hide()
+        self.holder.park(False)  # back for the picture only; nothing is shown yet
+        shot = self.grab()
+        if not hidden:
+            self.holder.park(True)
+            self.veil.show()
+        return shot
+
+    def play_intro(self):
+        if not self.intro_pending or self.closing:
+            return
+        self.intro_pending = False
+        self.veil.cover(self.snapshot(), 0.0)
+        self.veil.run(1.0, INTRO_MS, QEasingCurve.OutCubic, self.veil.finish)
+
+    def page_ready(self, ok):
+        """Give the web view a moment to paint, then reveal it."""
+        if ok and self.intro_pending:
+            QTimer.singleShot(90, self.play_intro)
+
+    def closeEvent(self, event):
+        # Never delay a logout; a second close request also closes at once.
+        if self.closing or QGuiApplication.instance().isSavingSession():
+            event.accept()
+            return
+        event.ignore()
+        self.closing = True
+        level = self.veil.level if self.veil.isVisible() else 1.0
+        self.veil.hide()
+        self.veil.cover(self.snapshot(), level)
+        self.veil.run(0.0, OUTRO_MS, QEasingCurve.InCubic, self.close)
 
     def paintEvent(self, event):
+        self.paint_background(QPainter(self))
+
+    def paint_background(self, p):
         t = THEMES[self.theme]
-        p = QPainter(self)
         base = QLinearGradient(0, 0, self.width(), self.height())
         base.setColorAt(0, QColor(t["bg"]))
         base.setColorAt(1, QColor(t["panel"]))
@@ -740,16 +1149,18 @@ class Viewer(QMainWindow):
     def open_file(self, name):
         path = Path(name).expanduser().resolve()
         if path.suffix.lower() not in EXTENSIONS or not path.is_file():
-            QMessageBox.warning(self, "MD Viewer", f"Not a Markdown file:\n{path}")
+            QMessageBox.warning(self, "MDViewer", f"Not a Markdown file:\n{path}")
             return
         if self.watcher.files():
             self.watcher.removePaths(self.watcher.files())
+        fade = not self.intro_pending and path != self.path
         self.path = path
-        self.setWindowTitle(f"{path.name} - MD Viewer")
+        self.chat.document_changed(path)
+        self.setWindowTitle(f"{path.name} - MDViewer")
         self.statusBar().showMessage(str(path), 3000)
-        self.render()
+        self.render(fade=fade)
 
-    def render(self, keep_scroll=False):
+    def render(self, keep_scroll=False, fade=False):
         self.scroll_to = self.view.page().scrollPosition().y() if keep_scroll else 0
         self.toc.clear()
         if self.path is None:
@@ -771,7 +1182,7 @@ class Viewer(QMainWindow):
         self.wanted = list(dict.fromkeys((html.unescape(u), k) for u, k in found))[:MAX_PREVIEWS]
         for url, kind in self.wanted:
             self.fetch_preview(url, kind)
-        self.page_file.write_text(build_page(body, self.theme), encoding="utf-8")
+        self.page_file.write_text(build_page(body, self.theme, fade), encoding="utf-8")
         if self.view.url().toLocalFile() == self.page_url.toLocalFile():
             self.view.setUrl(self.page_url)
             self.view.reload()
@@ -796,6 +1207,33 @@ class Viewer(QMainWindow):
                 self.toc.addTopLevelItem(item)
             stack.append((level, item))
         self.toc.expandAll()
+
+    def queue_heading_check(self, *_):
+        if not self.spy_timer.isActive():
+            self.spy_timer.start()
+
+    def find_current_heading(self):
+        self.view.page().runJavaScript(
+            CURRENT_HEADING_JS, QWebEngineScript.ApplicationWorld, self.mark_heading)
+
+    def mark_heading(self, anchor):
+        if not anchor:
+            return
+        items = QTreeWidgetItemIterator(self.toc)
+        while items.value():
+            item = items.value()
+            if item.data(0, Qt.UserRole) == anchor:
+                # If the user folded its section, mark the folded heading instead.
+                parent = item.parent()
+                while parent:
+                    if not parent.isExpanded():
+                        item = parent
+                    parent = parent.parent()
+                if item is not self.toc.currentItem():
+                    self.toc.setCurrentItem(item)
+                self.toc.scrollToItem(item)
+                return
+            items += 1
 
     def jump(self, item):
         url = QUrl(self.page_url)
@@ -859,6 +1297,8 @@ class Viewer(QMainWindow):
         for url, kind in self.wanted:
             self.fill_card(url, kind)
         page, world = self.view.page(), QWebEngineScript.ApplicationWorld
+        self.queue_heading_check()
+        self.find()  # keep the highlights after a reload
         # The libraries are large, so send them only if this document needs them.
         check = 'document.querySelector("pre.mermaid, .math") !== null && !window.enhanceReady'
         dark, scroll = json.dumps(self.theme == "dark"), json.dumps(self.scroll_to)
@@ -878,7 +1318,7 @@ class Viewer(QMainWindow):
     def toggle_theme(self):
         self.theme = "light" if self.theme == "dark" else "dark"
         self.apply_theme()
-        self.render(keep_scroll=True)
+        self.render(keep_scroll=True, fade=True)
 
     def apply_theme(self):
         t = THEMES[self.theme]
@@ -907,54 +1347,12 @@ class Viewer(QMainWindow):
 
 
 def install():
-    """Register MD Viewer in the app menu and create a desktop shortcut."""
-    apps = Path.home() / ".local/share/applications"
-    apps.mkdir(parents=True, exist_ok=True)
+    """Linux desktop registration is not used on Windows.
 
-    def q(s):
-        s = re.sub(r'(["`$\\])', r"\\\1", str(s))
-        return '"' + s.replace("\\", "\\\\").replace("%", "%%") + '"'
-
-    entry = (
-        "[Desktop Entry]\nType=Application\nName=MD Viewer\n"
-        f"Exec={q(sys.executable)} {q(Path(__file__).resolve())} %f\n"
-        "MimeType=text/markdown;text/x-markdown;\n"
-        f"Icon={APP_ICON}\nStartupWMClass=mdviewer\nTerminal=false\nCategories=Utility;Viewer;\n"
-    )
-    menu_entry = apps / "mdviewer.desktop"
-    menu_entry.write_text(entry, encoding="utf-8")
-    menu_entry.chmod(0o755)
-
-    # Respect the user's configured XDG desktop folder (which may not be ~/Desktop).
-    desktop_dir = None
-    if shutil.which("xdg-user-dir"):
-        result = subprocess.run(
-            ["xdg-user-dir", "DESKTOP"], capture_output=True, text=True, check=False)
-        if result.returncode == 0 and result.stdout.strip():
-            desktop_dir = Path(result.stdout.strip()).expanduser()
-    if desktop_dir is None:
-        desktop_dir = Path.home() / "Desktop"
-
-    desktop_dir.mkdir(parents=True, exist_ok=True)
-    desktop_shortcut = desktop_dir / "MD Viewer.desktop"
-    desktop_shortcut.write_text(entry, encoding="utf-8")
-    desktop_shortcut.chmod(0o755)
-
-    # GNOME uses this metadata to mark a copied launcher as trusted.
-    if shutil.which("gio"):
-        subprocess.run(
-            ["gio", "set", str(desktop_shortcut), "metadata::trusted", "true"],
-            check=False)
-
-    if shutil.which("xdg-mime"):
-        for mime in ("text/markdown", "text/x-markdown"):
-            subprocess.run(["xdg-mime", "default", "mdviewer.desktop", mime], check=False)
-    if shutil.which("update-desktop-database"):
-        subprocess.run(["update-desktop-database", str(apps)], check=False)
-
-    print(f"Installed application menu entry: {menu_entry}")
-    print(f"Created desktop shortcut: {desktop_shortcut}")
-    print("If your desktop asks, choose 'Allow Launching' for the shortcut.")
+    On Windows use start.bat, create-desktop-icon.bat, or build-exe.bat instead.
+    """
+    print("On Windows, use start.bat to launch, create-desktop-icon.bat for a shortcut,")
+    print("or build-exe.bat to build a portable MD Viewer.exe.")
 
 
 def main():
@@ -963,10 +1361,11 @@ def main():
         return
     app = QApplication(sys.argv)
     app.setStyle("Fusion")
-    app.setApplicationName("MD Viewer")
+    app.setApplicationName("MDViewer")
     app.setDesktopFileName("mdviewer")
     app.setWindowIcon(QIcon(str(APP_ICON)))
     window = Viewer()
+    window.prepare_intro()
     window.show()
     args = app.arguments()[1:]
     if args:

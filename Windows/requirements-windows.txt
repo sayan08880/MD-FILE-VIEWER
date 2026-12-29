@@ -5,3 +5,4 @@ Pygments>=2.17,<3
 linkify-it-py>=2.0.0
 emoji>=2.0.0
 PyInstaller>=6.10,<7
+psutil>=5.9.0

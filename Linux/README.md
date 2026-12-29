@@ -1,4 +1,4 @@
-# MD Viewer — Linux
+# MDViewer — Linux
 
 A clean, view-only Markdown reader built with Python, PySide6 and Qt WebEngine. It provides a black glass-style interface, a table-of-contents sidebar, syntax-highlighted code, diagrams, mathematical notation and rich link previews.
 
@@ -177,7 +177,7 @@ flowchart TD
 
 ## Requirements
 
-A graphical desktop session and an internet connection for the first installation are required. The installer detects the distribution from `/etc/os-release`, installs system-level Python prerequisites with the matching package manager, and installs MD Viewer libraries in an isolated virtual environment.
+A graphical desktop session and an internet connection for the first installation are required. The installer detects the distribution from `/etc/os-release`, installs system-level Python prerequisites with the matching package manager, and installs MDViewer libraries in an isolated virtual environment.
 
 | Linux family | Package manager | System prerequisites |
 |---|---|---|
@@ -213,12 +213,12 @@ The installer:
 3. Installs Python and virtual-environment prerequisites.
 4. Copies the application and local JavaScript libraries into `~/.Apps/mdviewer`.
 5. Creates an isolated Python environment at `~/.Apps/mdviewer/.venv` and installs the required libraries.
-6. Registers MD Viewer in the desktop application menu and Markdown MIME types when supported by desktop utilities.
-7. Creates an executable `MD Viewer.desktop` shortcut in your configured Desktop folder (or `~/Desktop` as a fallback), using the bundled SVG icon.
+6. Registers MDViewer in the desktop application menu and Markdown MIME types when supported by desktop utilities.
+7. Creates an executable `MDViewer.desktop` shortcut in your configured Desktop folder (or `~/Desktop` as a fallback), using the bundled SVG icon.
 
 ### 3. Launch the application
 
-Open **MD Viewer** from the application menu, or run:
+Open **MDViewer** from the application menu, or run:
 
 ```bash
 ~/.Apps/mdviewer/.venv/bin/python ~/.Apps/mdviewer/mdviewer.py
@@ -228,7 +228,7 @@ From a terminal (the installer adds the `md` command):
 
 ```bash
 md notes.md        # open a file
-md --version       # MD Viewer v2
+md --version       # MDViewer v2
 ```
 
 Open a file directly:
@@ -276,7 +276,7 @@ Supported extensions:
 - `.mdown`
 - `.mkd`
 
-Open a document using the toolbar, a terminal argument or drag and drop. After installation, the desktop entry registers Markdown MIME types. If another application opens the file by default, use your file manager's **Open With** option to select MD Viewer.
+Open a document using the toolbar, a terminal argument or drag and drop. After installation, the desktop entry registers Markdown MIME types. If another application opens the file by default, use your file manager's **Open With** option to select MDViewer.
 
 ---
 
@@ -300,9 +300,9 @@ Open a document using the toolbar, a terminal argument or drag and drop. After i
 ## AI chat (Google Gemini)
 
 1. Open a Markdown file and press `Ctrl + Shift + A`.
-2. Type `/connect`, paste your key from [Google AI Studio](https://aistudio.google.com/apikey) and press **Connect**.
-3. Ask questions about the open file. Type `/connect` again to replace the key.
-4. Commands: `/connect` adds the key, `/help` shows how to get a free key, `/use` shows the current key status, `/status` shows the model name and whether it is connected. The square button sends, or stops an answer.
+2. Type `/connectca`, paste your key from [Google AI Studio](https://aistudio.google.com/apikey) and press **Connect**.
+3. Ask questions about the open file. Type `/connectca` again to replace the key.
+4. Commands: `/connectca` adds the key, `/help` shows how to get a free key, `/use` shows the current key status, `/status` shows the model name and whether it is connected. The square button sends, or stops an answer.
 
 The key is stored in `~/.config/mdviewer/gemini_key` (plain text, readable only by your user). Large documents are searched with RAG (`rag.py`: heading-based chunks, keyword plus embedding ranking). Your questions and document text are sent to Google, and on the free tier Google may use them to improve its products, so do not use it with private files.
 
@@ -340,7 +340,7 @@ The application-menu entry is stored at:
 ~/.local/share/applications/mdviewer.desktop
 ```
 
-An additional clickable desktop shortcut is created automatically at the user's configured XDG Desktop folder (normally `~/Desktop/MD Viewer.desktop`). Both entries use the bundled `mdviewer.svg` icon. Some desktop environments may ask you to confirm **Allow Launching** the first time you use the desktop shortcut.
+An additional clickable desktop shortcut is created automatically at the user's configured XDG Desktop folder (normally `~/Desktop/MDViewer.desktop`). Both entries use the bundled `mdviewer.svg` icon. Some desktop environments may ask you to confirm **Allow Launching** the first time you use the desktop shortcut.
 
 ---
 
@@ -357,7 +357,7 @@ An additional clickable desktop shortcut is created automatically at the user's 
 | Link preview does not appear | Check your internet connection; some sites block metadata requests. |
 | Emoji shortcodes do not convert | Check that `python-emoji` is installed. |
 | Plain URLs are not detected | Check that `python-linkify-it-py` is installed. |
-| Another app opens Markdown files | Choose MD Viewer through the file manager's **Open With** option. |
+| Another app opens Markdown files | Choose MDViewer through the file manager's **Open With** option. |
 | File changes are not visible | Save the document again and allow the file watcher to reload it. |
 
 For diagnostic output:
@@ -376,7 +376,7 @@ From the repository directory:
 bash Linux/uninstall.sh
 ```
 
-The uninstaller removes the MD Viewer runtime files from `~/.Apps/mdviewer`, its application-menu entry and desktop shortcut, then refreshes the desktop application database when available.
+The uninstaller removes the MDViewer runtime files from `~/.Apps/mdviewer`, its application-menu entry and desktop shortcut, then refreshes the desktop application database when available.
 
 **Your Markdown documents are not deleted.** System packages installed for the application are not removed.
 
@@ -410,3 +410,7 @@ Useful documentation:
 ## License
 
 This project is provided as-is for personal and educational use. Add a formal license file if you intend to publish it under a specific open-source license.
+
+## Local AI (Ollama)
+
+Run `ollama pull llama3.2`, then type `/connectla` in the chat. Type `/help` for all commands.

@@ -1,6 +1,7 @@
 @echo off
-setlocal EnableDelayedExpansion
-REM Start MD Viewer (Windows V2)
+setlocal
+REM Launch MD Viewer (Windows V2 + AI / RAG / local AI)
+
 set "SCRIPT_DIR=%~dp0"
 cd /d "%SCRIPT_DIR%"
 

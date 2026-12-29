@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""MD Viewer - a view-only Markdown reader built on Qt WebEngine.
+"""MDViewer - a view-only Markdown reader built on Qt WebEngine.
 
 Arch:   bash install.sh               (installs into ~/.Apps/mdviewer)
 Run:    python mdviewer.py [file.md]
@@ -849,7 +849,7 @@ class Viewer(QMainWindow):
         status.hide()
         self.setAcceptDrops(True)
         self.resize(1100, 760)
-        self.setWindowTitle("MD Viewer")
+        self.setWindowTitle("MDViewer")
         self.apply_theme()
         self.render()
         if self.missing:
@@ -1010,22 +1010,10 @@ class Viewer(QMainWindow):
         return x, self.split.width() - left - right - 2 * inset
 
     def slide(self, anim, start, end):
-        """Draw the page at its final size out of sight, then move the panel."""
-        # Changing a finished animation's values would replay its last position.
-        anim.blockSignals(True)
-        anim.setStartValue(start)
-        anim.setEndValue(end)
-        anim.blockSignals(False)
-        holder = self.holder
-        x, width = self.final_page()
-        if holder.picture is None:  # until then, show the page as it is now
-            now = holder.mapTo(self, QPoint(0, 0)).x()
-            holder.freeze(holder.take(), now, width)
-        else:
-            holder.freeze(holder.picture, holder.picture_x, width)
-        if anim not in self.waiting:
-            self.waiting.append(anim)
-        self.slide_timer.start()
+        """Open or close a panel in one step: resizing it frame by frame shook the page text."""
+        side = anim is self.side_anim
+        (self.side_step if side else self.chat_step)(end)
+        (self.sidebar_done if side else self.chat_done)()
 
     def start_slides(self):
         x, width = self.final_page()
@@ -1161,14 +1149,14 @@ class Viewer(QMainWindow):
     def open_file(self, name):
         path = Path(name).expanduser().resolve()
         if path.suffix.lower() not in EXTENSIONS or not path.is_file():
-            QMessageBox.warning(self, "MD Viewer", f"Not a Markdown file:\n{path}")
+            QMessageBox.warning(self, "MDViewer", f"Not a Markdown file:\n{path}")
             return
         if self.watcher.files():
             self.watcher.removePaths(self.watcher.files())
         fade = not self.intro_pending and path != self.path
         self.path = path
         self.chat.document_changed(path)
-        self.setWindowTitle(f"{path.name} - MD Viewer")
+        self.setWindowTitle(f"{path.name} - MDViewer")
         self.statusBar().showMessage(str(path), 3000)
         self.render(fade=fade)
 
@@ -1359,7 +1347,7 @@ class Viewer(QMainWindow):
 
 
 def install():
-    """Register MD Viewer in the app menu and create a desktop shortcut."""
+    """Register MDViewer in the app menu and create a desktop shortcut."""
     apps = Path.home() / ".local/share/applications"
     apps.mkdir(parents=True, exist_ok=True)
 
@@ -1368,7 +1356,7 @@ def install():
         return '"' + s.replace("\\", "\\\\").replace("%", "%%") + '"'
 
     entry = (
-        "[Desktop Entry]\nType=Application\nName=MD Viewer\n"
+        "[Desktop Entry]\nType=Application\nName=MDViewer\n"
         f"Exec={q(sys.executable)} {q(Path(__file__).resolve())} %f\n"
         "MimeType=text/markdown;text/x-markdown;\n"
         f"Icon={APP_ICON}\nStartupWMClass=mdviewer\nTerminal=false\nCategories=Utility;Viewer;\n"
@@ -1388,7 +1376,7 @@ def install():
         desktop_dir = Path.home() / "Desktop"
 
     desktop_dir.mkdir(parents=True, exist_ok=True)
-    desktop_shortcut = desktop_dir / "MD Viewer.desktop"
+    desktop_shortcut = desktop_dir / "MDViewer.desktop"
     desktop_shortcut.write_text(entry, encoding="utf-8")
     desktop_shortcut.chmod(0o755)
 
@@ -1415,7 +1403,7 @@ def main():
         return
     app = QApplication(sys.argv)
     app.setStyle("Fusion")
-    app.setApplicationName("MD Viewer")
+    app.setApplicationName("MDViewer")
     app.setDesktopFileName("mdviewer")
     app.setWindowIcon(QIcon(str(APP_ICON)))
     window = Viewer()

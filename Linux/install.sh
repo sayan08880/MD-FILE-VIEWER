@@ -1,11 +1,11 @@
 #!/usr/bin/env bash
-# Install or reinstall MD Viewer on Debian-, Red Hat-, and Arch-based Linux.
+# Install or reinstall MDViewer on Debian-, Red Hat-, and Arch-based Linux.
 # Run as your normal user; sudo is requested only for system packages.
 set -euo pipefail
 SRC="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 APP_DIR="$HOME/.Apps/mdviewer"
 VENV_DIR="$APP_DIR/.venv"
-FILES=(mdviewer.py chat.py rag.py mdviewer.svg mermaid.min.js katex.min.js)
+FILES=(mdviewer.py chat.py rag.py local.py mdviewer.svg mermaid.min.js katex.min.js)
 
 if [[ "${EUID}" -eq 0 ]]; then
     echo "Do not run this installer with sudo. Use: bash Linux/install.sh" >&2
@@ -60,6 +60,8 @@ PYTHON="$VENV_DIR/bin/python"
 "$PYTHON" -m pip install --upgrade pip
 "$PYTHON" -m pip install PySide6 markdown-it-py mdit-py-plugins Pygments linkify-it-py emoji
 "$PYTHON" "$APP_DIR/mdviewer.py" --install
+# Remove the shortcut that used the old name.
+rm -f "$(xdg-user-dir DESKTOP 2>/dev/null || echo "$HOME/Desktop")/MD Viewer.desktop"
 
 # Terminal shortcut:  md file.md   |   md --version
 BIN_DIR="$HOME/.local/bin"
@@ -67,7 +69,7 @@ MD_CMD="$BIN_DIR/md"
 MARK="# MD Viewer terminal shortcut"
 mkdir -p "$BIN_DIR"
 if [[ -e "$MD_CMD" ]] && ! grep -qF "$MARK" "$MD_CMD"; then
-    echo "Skipped the 'md' shortcut: $MD_CMD already exists and is not from MD Viewer." >&2
+    echo "Skipped the 'md' shortcut: $MD_CMD already exists and is not from MDViewer." >&2
 else
     {
         echo '#!/usr/bin/env bash'
@@ -76,7 +78,7 @@ else
         cat <<'SCRIPT'
 VERSION="v2"
 case "${1:-}" in
-    -v|--version) echo "MD Viewer $VERSION"; exit 0 ;;
+    -v|--version) echo "MDViewer $VERSION"; exit 0 ;;
     -h|--help) printf 'Usage: md [file.md]\n       md --version\n'; exit 0 ;;
 esac
 if [[ $# -gt 0 && ! -f "$1" ]]; then echo "md: file not found: $1" >&2; exit 1; fi
@@ -103,9 +105,9 @@ SCRIPT
 fi
 
 echo
-echo "MD Viewer installation completed."
+echo "MDViewer installation completed."
 echo "Distribution: ${PRETTY_NAME:-$DISTRO_ID}"
 echo "Application folder: $APP_DIR"
 echo "Python environment: $VENV_DIR"
-echo "Launch MD Viewer from your desktop application menu."
+echo "Launch MDViewer from your desktop application menu."
 echo "Or from a terminal: md file.md"
