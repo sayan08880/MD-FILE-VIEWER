@@ -33,7 +33,7 @@ UI and settings match the Linux V2 release. Only the AI / RAG / local AI stack a
 - Drag and drop, command-line file opening, automatic reload on file change.
 - **AI chat panel** (Ctrl+Shift+A): ask about the open document.
 - **Online AI**: free Google Gemini API with RAG over document chunks.
-- **Local AI**: Ollama models, offline, with optional embeddings for better retrieval.
+- **Local AI**: Ollama models running on the local machine, with optional local embeddings for better retrieval.
 - Portable single-file Windows EXE build.
 
 Supported file extensions: `.md`, `.markdown`, `.mdown`, `.mkd`.
@@ -46,14 +46,14 @@ Open the AI panel with **Ctrl+Shift+A**. Type `/help` in the chat for the full c
 
 1. Open [Google AI Studio – API keys](https://aistudio.google.com/apikey) and create a key.
 2. In the chat, type `/connectca`, paste the key, press Connect.
-3. Ask questions about the open Markdown file. Answers use document excerpts (RAG).
+3. Ask questions about the open Markdown file. Answers use document context. For documents over 8,000 characters, RAG splits the Markdown by headings and combines keyword ranking with Gemini embeddings to select relevant excerpts.
 
 ### Local AI (Ollama)
 
 1. Install Ollama for Windows from [ollama.com/download](https://ollama.com/download).
 2. In PowerShell or Command Prompt: `ollama pull llama3.2`
 3. Optional (better document search): `ollama pull nomic-embed-text`
-4. In the chat, type `/connectla`. A model is selected automatically.
+4. In the chat, type `/connectla`. A model is selected automatically when only one chat model is installed. Use `/la model-name` to choose a model, or `/laall` to list chat and embedding models.
 
 Useful commands:
 
@@ -68,7 +68,9 @@ Useful commands:
 | `/clear` | New chat |
 | `/help` | Help |
 
-API keys and local AI state are stored under `%USERPROFILE%\.config\mdviewer\`.
+API keys and local AI state are stored under `%USERPROFILE%\.config\mdviewer\`. For documents up to 8,000 characters, the full document is used as context. Longer documents are split into heading-aware chunks; keyword retrieval always works, and an installed Ollama embedding model adds semantic retrieval. Gemini uses its embedding API for the online RAG path.
+
+**Privacy:** Gemini sends the question and relevant document context to Google's API. Ollama sends prompts and document context to the local service at `http://127.0.0.1:11434`; local model inference and optional embeddings run on your computer. Review provider terms before using confidential documents.
 
 ## Requirements
 
