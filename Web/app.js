@@ -50,16 +50,25 @@
   setTheme(saved);
 
   themeBtn.addEventListener("click", (e) => {
+    e.preventDefault();
     e.stopPropagation();
     themeMenu.classList.toggle("open");
   });
-  document.addEventListener("click", () => themeMenu.classList.remove("open"));
+  document.addEventListener("click", (e) => {
+    if (!themeMenu.contains(e.target) && e.target !== themeBtn) {
+      themeMenu.classList.remove("open");
+    }
+  });
   themeMenu.addEventListener("click", (e) => {
+    e.stopPropagation();
     const li = e.target.closest("li");
     if (!li) return;
     const theme = li.dataset.theme;
     if (theme) setTheme(theme);
     themeMenu.classList.remove("open");
+  });
+  document.addEventListener("keydown", (e) => {
+    if (e.key === "Escape") themeMenu.classList.remove("open");
   });
 
   const ai = new MDAI.AIChat({

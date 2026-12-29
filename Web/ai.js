@@ -140,11 +140,28 @@
     }
 
     setOpen(open) {
+      // Remember document scroll so opening chat never jumps the MD view
+      const doc = document.getElementById("content");
+      const savedScroll = doc ? doc.scrollTop : 0;
+
       this.open = open;
       this.panel.classList.toggle("open", open);
       this.panel.setAttribute("aria-hidden", open ? "false" : "true");
+
+      const toggleBtn = document.getElementById("aiToggle");
+      if (toggleBtn) toggleBtn.classList.toggle("active", open);
+
       if (open) {
-        this.input.focus();
+        // Focus chat input without scrolling the page
+        this.input.focus({ preventScroll: true });
+        this.scrollMessagesToEnd();
+      }
+
+      // Restore document scroll after layout settles
+      if (doc) {
+        requestAnimationFrame(() => {
+          doc.scrollTop = savedScroll;
+        });
       }
     }
 
@@ -175,6 +192,15 @@
       }
     }
 
+    scrollMessagesToEnd() {
+      // Only the chat list scrolls — never the document or window
+      const el = this.messagesEl;
+      if (!el) return;
+      requestAnimationFrame(() => {
+        el.scrollTop = el.scrollHeight;
+      });
+    }
+
     say(who, text) {
       const row = document.createElement("div");
       row.className = "ai-msg " + (who === "You" ? "you" : "bot");
@@ -191,7 +217,7 @@
       row.appendChild(label);
       row.appendChild(body);
       this.messagesEl.appendChild(row);
-      this.messagesEl.scrollTop = this.messagesEl.scrollHeight;
+      this.scrollMessagesToEnd();
       return body;
     }
 
@@ -518,7 +544,7 @@
         live.innerHTML = renderMd("Error: " + (e.message || e));
       } finally {
         if (turn === this.turn) this.setBusy(false);
-        this.messagesEl.scrollTop = this.messagesEl.scrollHeight;
+        this.scrollMessagesToEnd();
       }
     }
 
@@ -581,7 +607,7 @@
             this.setBusy(false);
           }
         }
-        this.messagesEl.scrollTop = this.messagesEl.scrollHeight;
+        this.scrollMessagesToEnd();
       }
     }
   }
