@@ -3,5 +3,5 @@ markdown-it-py>=3,<5
 mdit-py-plugins>=0.4,<1
 Pygments>=2.17,<3
 linkify-it-py>=2.0.0
-python-emoji>=2.0.0
+emoji>=2.0.0
 PyInstaller>=6.10,<7
