@@ -5,14 +5,12 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>MD Viewer</title>
   <link rel="stylesheet" href="Web/style.css" />
-  <!-- Markdown + syntax highlight -->
   <script src="https://cdn.jsdelivr.net/npm/marked/marked.min.js"></script>
   <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.9.0/styles/github-dark.min.css" id="hljs-theme" />
   <script src="https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.9.0/highlight.min.js"></script>
 </head>
 <body>
   <div class="app">
-    <!-- Top bar -->
     <header class="topbar">
       <div class="brand">
         <svg class="logo" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8">
@@ -24,11 +22,8 @@
       </div>
 
       <div class="controls">
-        <!-- Theme dropdown -->
         <div class="dropdown">
-          <button class="btn dropdown-toggle" id="themeBtn" type="button">
-            Theme ▾
-          </button>
+          <button class="btn dropdown-toggle" id="themeBtn" type="button">Theme ▾</button>
           <ul class="dropdown-menu" id="themeMenu">
             <li data-theme="dark">Dark Glass</li>
             <li data-theme="light">Light</li>
@@ -43,28 +38,64 @@
 
         <button class="btn" id="sampleBtn" type="button">Sample</button>
         <button class="btn" id="clearBtn" type="button">Clear</button>
+        <button class="btn ai-toggle" id="aiToggle" type="button" title="AI chat (Ctrl+Shift+A)">AI Chat</button>
       </div>
     </header>
 
-    <!-- Main content area (centered) -->
-    <main class="main">
-      <div class="viewer-card" id="viewerCard">
-        <div class="empty-state" id="emptyState">
-          <div class="empty-icon">📄</div>
-          <h2>DROP MARKDOWN FILE</h2>
-          <p class="hint">GITHUB CONNECTED</p>
+    <div class="workspace">
+      <main class="main">
+        <div class="viewer-card" id="viewerCard">
+          <div class="empty-state" id="emptyState">
+            <div class="empty-icon">📄</div>
+            <h2>DROP MARKDOWN FILE</h2>
+            <p class="hint">GITHUB CONNECTED · AI READY</p>
+          </div>
+          <article class="markdown-body" id="content" hidden></article>
         </div>
-        <article class="markdown-body" id="content" hidden></article>
-      </div>
-    </main>
+      </main>
+
+      <!-- AI chat panel -->
+      <aside class="ai-panel" id="aiPanel" aria-hidden="true">
+        <div class="ai-header">
+          <div class="ai-title">
+            <strong id="aiTitle">AI Chat</strong>
+            <span class="ai-mode" id="aiMode">offline</span>
+          </div>
+          <button class="btn icon-btn" id="aiClose" type="button" title="Close">✕</button>
+        </div>
+        <div class="ai-messages" id="aiMessages"></div>
+        <div class="ai-input-row">
+          <input type="text" id="aiInput" placeholder="Ask about this document…  /help" autocomplete="off" />
+          <button class="btn ai-send" id="aiSend" type="button">Send</button>
+        </div>
+      </aside>
+    </div>
 
     <footer class="footer">
       <span id="fileName">No file loaded</span>
       <span class="sep">·</span>
-      <span>DEVOLOPING BY SAYAN</span>
+      <span>DEVELOPING BY SAYAN</span>
     </footer>
   </div>
 
+  <!-- Connect Gemini modal -->
+  <div class="modal" id="keyModal" hidden>
+    <div class="modal-card">
+      <h3>Connect Gemini</h3>
+      <p>Paste your free API key from
+        <a href="https://aistudio.google.com/apikey" target="_blank" rel="noopener">Google AI Studio</a>.
+      </p>
+      <input type="password" id="keyInput" placeholder="Gemini API key" />
+      <p class="modal-status" id="keyStatus"></p>
+      <div class="modal-actions">
+        <button class="btn" id="keyCancel" type="button">Cancel</button>
+        <button class="btn primary" id="keyConnect" type="button">Connect</button>
+      </div>
+    </div>
+  </div>
+
+  <script src="Web/rag.js"></script>
+  <script src="Web/ai.js"></script>
   <script src="Web/app.js"></script>
 </body>
 </html>

@@ -1,7 +1,6 @@
 (function () {
   "use strict";
 
-  // Elements
   const fileInput = document.getElementById("fileInput");
   const contentEl = document.getElementById("content");
   const emptyState = document.getElementById("emptyState");
@@ -12,8 +11,11 @@
   const themeBtn = document.getElementById("themeBtn");
   const themeMenu = document.getElementById("themeMenu");
   const hljsTheme = document.getElementById("hljs-theme");
+  const aiToggle = document.getElementById("aiToggle");
+  const aiClose = document.getElementById("aiClose");
 
-  // Configure marked
+  let currentMarkdown = "";
+
   marked.setOptions({
     breaks: true,
     gfm: true,
@@ -27,7 +29,6 @@
     },
   });
 
-  // Theme handling
   const THEMES = {
     dark: { label: "Dark Glass", hljs: "github-dark" },
     light: { label: "Light", hljs: "github" },
@@ -38,26 +39,21 @@
     document.documentElement.setAttribute("data-theme", name);
     localStorage.setItem("md-viewer-theme", name);
     themeBtn.textContent = (THEMES[name]?.label || "Theme") + " ▾";
-
-    // Switch highlight.js stylesheet
     const themeName = THEMES[name]?.hljs || "github-dark";
-    hljsTheme.href = `https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.9.0/styles/${themeName}.min.css`;
+    hljsTheme.href =
+      "https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.9.0/styles/" +
+      themeName +
+      ".min.css";
   }
 
-  // Restore saved theme
   const saved = localStorage.getItem("md-viewer-theme") || "dark";
   setTheme(saved);
 
-  // Dropdown toggle
   themeBtn.addEventListener("click", (e) => {
     e.stopPropagation();
     themeMenu.classList.toggle("open");
   });
-
-  document.addEventListener("click", () => {
-    themeMenu.classList.remove("open");
-  });
-
+  document.addEventListener("click", () => themeMenu.classList.remove("open"));
   themeMenu.addEventListener("click", (e) => {
     const li = e.target.closest("li");
     if (!li) return;
@@ -66,28 +62,32 @@
     themeMenu.classList.remove("open");
   });
 
-  // Render markdown
+  const ai = new MDAI.AIChat({
+    getDocumentText: () => currentMarkdown,
+  });
+
   function renderMarkdown(text, name) {
+    currentMarkdown = text || "";
     emptyState.hidden = true;
     contentEl.hidden = false;
     contentEl.innerHTML = marked.parse(text);
     fileNameEl.textContent = name || "Untitled.md";
-
-    // Re-highlight any code blocks that marked didn't catch
     contentEl.querySelectorAll("pre code").forEach((block) => {
       hljs.highlightElement(block);
     });
+    ai.documentChanged();
   }
 
   function clearViewer() {
+    currentMarkdown = "";
     contentEl.hidden = true;
     contentEl.innerHTML = "";
     emptyState.hidden = false;
     fileNameEl.textContent = "No file loaded";
     fileInput.value = "";
+    ai.documentChanged();
   }
 
-  // File input
   fileInput.addEventListener("change", (e) => {
     const file = e.target.files?.[0];
     if (!file) return;
@@ -96,26 +96,26 @@
     reader.readAsText(file);
   });
 
-  // Sample markdown
   sampleBtn.addEventListener("click", () => {
     const sample = `# MD Viewer – Sample Document
 
-A clean static Markdown viewer that runs entirely in the browser.
+A clean Markdown viewer that runs in the browser, with **AI chat** over the open document.
 
 ## Features
 
-- **Upload** any \`.md\` file
-- **Drag & drop** support
-- Theme dropdown (Dark / Light / OLED)
-- GitHub-Flavored Markdown
-- Code syntax highlighting
-- Tables, task lists, blockquotes
+- Upload or drag & drop \`.md\` files
+- Dark / Light / OLED themes
+- GitHub-Flavored Markdown + code highlighting
+- **AI Chat** (Ctrl+Shift+A)
+  - Online: free Google Gemini API
+  - Local: Ollama on your machine
+  - RAG: answers from document excerpts
 
 ### Task list
 
 - [x] Open file
 - [x] Render Markdown
-- [ ] Share on GitHub Pages
+- [x] AI + RAG
 
 ### Code example
 
@@ -128,25 +128,29 @@ console.log(greet("World"));
 
 ### Table
 
-| Feature       | Status |
-|---------------|--------|
-| Themes        | ✅     |
-| Upload        | ✅     |
-| Drag & drop   | ✅     |
-| Offline ready | ✅     |
+| Feature        | Status |
+|----------------|--------|
+| Themes         | Yes    |
+| Upload         | Yes    |
+| Drag & drop    | Yes    |
+| Gemini AI      | Yes    |
+| Ollama local   | Yes    |
+| Document RAG   | Yes    |
 
-> Tip: Drop any \`.md\` file onto this card to preview it instantly.
+> Tip: open the AI panel, type \`/help\`, then ask a question about this sample.
 
 ---
 
-Made for GitHub Pages deployment.
+Made for static hosting (GitHub Pages, etc.).
 `;
     renderMarkdown(sample, "sample.md");
   });
 
   clearBtn.addEventListener("click", clearViewer);
 
-  // Drag & drop
+  aiToggle.addEventListener("click", () => ai.toggle());
+  aiClose.addEventListener("click", () => ai.setOpen(false));
+
   ["dragenter", "dragover"].forEach((evt) => {
     viewerCard.addEventListener(evt, (e) => {
       e.preventDefault();
@@ -154,7 +158,6 @@ Made for GitHub Pages deployment.
       viewerCard.classList.add("dragover");
     });
   });
-
   ["dragleave", "drop"].forEach((evt) => {
     viewerCard.addEventListener(evt, (e) => {
       e.preventDefault();
@@ -162,7 +165,6 @@ Made for GitHub Pages deployment.
       viewerCard.classList.remove("dragover");
     });
   });
-
   viewerCard.addEventListener("drop", (e) => {
     const file = e.dataTransfer?.files?.[0];
     if (!file) return;
@@ -175,11 +177,14 @@ Made for GitHub Pages deployment.
     reader.readAsText(file);
   });
 
-  // Keyboard shortcut: Ctrl+O
   document.addEventListener("keydown", (e) => {
     if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "o") {
       e.preventDefault();
       fileInput.click();
+    }
+    if ((e.ctrlKey || e.metaKey) && e.shiftKey && e.key.toLowerCase() === "a") {
+      e.preventDefault();
+      ai.toggle();
     }
   });
 })();
