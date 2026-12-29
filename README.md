@@ -56,9 +56,9 @@ Explore the MD FILE VIEWER interface through these six screenshots. Select any i
 | Android | V1 and V2 APKs | Kotlin, Android WebView, JavaScript | Mobile Markdown reader with enhanced previews in V2 |
 | Linux | V2 source and installer | Python, PySide6, Qt WebEngine | Full desktop reader with Mermaid, KaTeX and rich previews |
 | Windows | V2 Python source, bundled Mermaid/KaTeX assets, batch scripts and CI build workflow | Python, PySide6, Qt WebEngine | Feature-rich desktop Markdown reader with diagrams, math and previews |
-| Web | `index.html`, `Web/app.js`, `Web/style.css` | HTML, CSS, JavaScript, marked, highlight.js | Browser-based local Markdown file preview |
+| Web | `index.html`, `Web/app.js`, `Web/ai.js`, `Web/rag.js`, `Web/style.css` | HTML, CSS, JavaScript, marked, highlight.js, Mermaid.js | Browser-based Markdown preview with Mermaid, Gemini/Ollama AI and document RAG |
 
-**Feature parity:** the editions share the goal of reading Markdown, not a single identical implementation. Linux V2 and Windows V2 both provide Mermaid diagrams, KaTeX mathematics and rich Markdown extensions. Android V2 adds mobile link and media previews. The Web edition is a smaller browser-based file previewer.
+**Feature parity:** the editions share the goal of reading Markdown, not a single identical implementation. Linux V2 and Windows V2 both provide Mermaid diagrams, KaTeX mathematics, rich Markdown extensions and optional AI chat (Gemini + Ollama) with document RAG. Android V2 adds mobile link and media previews. The Web edition is a browser-based previewer with Mermaid diagrams and the same optional Gemini/Ollama AI chat and client-side RAG; it does not include KaTeX, TOC, search or rich link preview cards.
 
 ## What MD VIEWER does
 
@@ -88,7 +88,7 @@ This table describes the current implementations and documentation in this repos
 | Zoom controls | Yes | Yes | Yes | Yes | — |
 | Tables and task lists | Yes | Yes | Yes | Yes | Yes |
 | Code highlighting | Yes | Yes | Yes | Yes | Yes |
-| Mermaid diagrams | Existing support | Improved support | Yes | Yes | No |
+| Mermaid diagrams | Existing support | Improved support | Yes | Yes | Yes |
 | Mathematical rendering / KaTeX | Documented support | Documented support | Yes | Yes | No |
 | Callouts / admonitions | Renderer-dependent | Renderer-dependent | Yes | Yes | No |
 | Highlighted text syntax | Renderer-dependent | Renderer-dependent | Yes | Yes | No |
@@ -100,9 +100,9 @@ This table describes the current implementations and documentation in this repos
 | HTML5 video | Basic | Yes | Supported media | Supported video URLs | Not documented as a feature |
 | Drag and drop | — | — | Yes | Yes | Yes |
 | Automatic reload after disk changes | — | — | Yes | Yes | No |
-| Online AI chat (Google Gemini) | — | — | Yes | Yes | No |
-| Local AI chat (Ollama) | — | — | Yes | Yes | No |
-| RAG over open Markdown | — | — | Yes (keyword + optional embeddings) | Yes (keyword + optional embeddings) | No |
+| Online AI chat (Google Gemini) | — | — | Yes | Yes | Yes |
+| Local AI chat (Ollama) | — | — | Yes | Yes | Yes |
+| RAG over open Markdown | — | — | Yes (keyword + optional embeddings) | Yes (keyword + optional embeddings) | Yes (client-side keyword / BM25) |
 | Read-only | Yes | Yes | Yes | Yes | Yes |
 
 A dash means the feature is not listed as part of that edition's documented feature set. It does not necessarily mean the underlying platform could never support it.
@@ -197,7 +197,7 @@ flowchart TD
 
 <sub><b>Linux V2 · Python · PySide6 · Qt WebEngine</b></sub>
 
-Linux V2 is a feature-rich desktop implementation with a black glass-style interface, a resizable table-of-contents sidebar, document search, rich Markdown extensions, locally bundled diagram/math libraries, and an optional AI chat panel. Both Linux V2 and Windows V2 support **online Google Gemini** and **local Ollama** chat, with RAG over the open Markdown document. Android and Web do not currently include this AI chat integration.
+Linux V2 is a feature-rich desktop implementation with a black glass-style interface, a resizable table-of-contents sidebar, document search, rich Markdown extensions, locally bundled diagram/math libraries, and an optional AI chat panel. Both Linux V2 and Windows V2 support **online Google Gemini** and **local Ollama** chat, with RAG over the open Markdown document. The **Web** edition also includes Gemini and Ollama chat with client-side RAG. Android does not currently include this AI chat integration.
 
 [Open Linux documentation](Linux/README.md) · [Browse Linux files](Linux/)
 
@@ -518,42 +518,66 @@ flowchart TD
 
 ## Web edition
 
-<sub><b>Browser-based · HTML · CSS · JavaScript</b></sub>
+<sub><b>Browser-based · HTML · CSS · JavaScript · Mermaid · AI chat</b></sub>
 
-The Web edition is a lightweight Markdown preview page. It runs in the browser and reads a document selected from the user's device. It does not upload the selected Markdown file to a project backend.
+The Web edition is a Markdown preview page that runs entirely in the browser. It reads a document selected from the user's device, renders GFM Markdown with syntax highlighting and **Mermaid diagrams**, and includes an optional **AI chat panel** (Google Gemini online or local Ollama) with **document RAG**. The selected file is not uploaded to a project backend.
 
 [Open the Web entry page](index.html) · [Browse Web assets](Web/)
 
 ### Features
 
-- Select a local `.md`, `.markdown` or `.txt` file.
-- Drag and drop a supported file into the viewer.
-- Render Markdown using the `marked` JavaScript library with GitHub-Flavored Markdown options.
-- Highlight code using highlight.js.
-- Switch between **Dark Glass**, **Light** and **OLED Black** themes.
-- Remember the selected theme in browser local storage.
-- Load a built-in sample Markdown document.
-- Clear the current document.
-- Use `Ctrl + O` / `Cmd + O` to open the file picker.
+**Reading and themes**
+- Select a local `.md`, `.markdown` or `.txt` file, or drag and drop onto the viewer.
+- Render Markdown with the `marked` library (GitHub-Flavored Markdown).
+- Highlight code with highlight.js.
+- Switch between **Dark Glass**, **Light** and **OLED Black** themes (choice stored in `localStorage`).
+- Load a built-in sample document or clear the current view.
+- Independent scroll areas: the document and the AI panel scroll separately; the page shell does not jump when chat updates.
+- Keyboard: `Ctrl + O` / `Cmd + O` opens the file picker; `Ctrl + Shift + A` toggles the AI panel.
+
+**Mermaid diagrams**
+- Fenced ` ```mermaid ` blocks are rendered with Mermaid.js (CDN).
+- Diagram theme follows the active viewer theme (dark / light).
+- Sample document includes a flowchart example.
+
+**AI chat (optional)**
+- Side panel: **AI Chat** button or **Ctrl + Shift + A**.
+- **Online:** free Google Gemini API via `/connectca` (API key stored only in browser `localStorage`).
+- **Local:** Ollama at `http://127.0.0.1:11434` via `/connectla` (browser needs CORS, e.g. `OLLAMA_ORIGINS=*`).
+- **RAG:** client-side heading-based chunking and BM25 keyword retrieval over the open document; answers use relevant excerpts.
+- Commands: `/help`, `/connectca`, `/connectla`, `/la`, `/laall`, `/statusca`, `/statusla`, `/use`, `/clear`.
 
 ### Use the Web edition
 
-1. Open `index.html` in a modern browser.
-2. Select **Open .md** and choose a local file, or drag a Markdown file onto the viewer.
+1. Open `index.html` in a modern browser (or host the folder as static files).
+2. Select **Open .md** or drop a Markdown file onto the viewer.
 3. Choose a theme from the theme menu.
-4. Use **Sample** to load the example document or **Clear** to reset the viewer.
+4. Use **Sample** for the example document (includes a Mermaid diagram) or **Clear** to reset.
+5. Open **AI Chat**, type `/help`, then connect Gemini or Ollama and ask about the open document.
 
-The page can be hosted as static files on a static web host. The repository itself contains the HTML, CSS and JavaScript files; no backend API is implemented in the Web edition.
+### Web AI setup
+
+**Gemini**
+1. Create a key at [Google AI Studio](https://aistudio.google.com/apikey).
+2. In the AI panel type `/connectca` and paste the key.
+
+**Ollama**
+1. Install from [ollama.com/download](https://ollama.com/download).
+2. `ollama pull llama3.2`
+3. Allow browser access (CORS), for example set `OLLAMA_ORIGINS=*` and restart Ollama.
+4. Type `/connectla` in the AI panel.
 
 ### Web limitations
 
-- No table-of-contents sidebar, in-document search or zoom controls are implemented.
-- Mermaid and KaTeX rendering are not implemented.
+- No table-of-contents sidebar, in-document search or zoom controls.
+- KaTeX / mathematical notation is not implemented.
 - Website, GitHub and YouTube preview cards are not implemented.
+- Callouts, `==highlight==` and definition lists depend on what `marked` supports; they are not fully matched to the desktop markdown-it plugins.
 - The Web edition does not watch local files for changes after they are loaded.
 - Markdown is rendered in the browser; it is not edited or saved by the app.
-- The page loads Markdown and syntax-highlighting libraries/styles from public CDNs, so those resources need network access unless separately made available locally.
-- The selected local file is read by the browser's FileReader API. Browser security rules apply to local files and remote content.
+- `marked`, highlight.js and Mermaid load from public CDNs unless you host those assets yourself.
+- Ollama from the browser requires CORS configuration on the local Ollama service.
+- RAG on Web is keyword / BM25 only (no embedding model in the browser by default).
 
 ### Web rendering flow
 
@@ -565,9 +589,16 @@ flowchart TD
     D --> E[marked parser]
     E --> F[HTML content]
     F --> G[Viewer page]
-    G --> H[highlight.js code highlighting]
-    I[Theme menu] --> J[Save theme in localStorage]
-    J --> G
+    G --> H[highlight.js code]
+    G --> I[Mermaid diagrams]
+    J[Theme menu] --> K[Save theme in localStorage]
+    K --> G
+    L[AI panel] --> M{Provider}
+    M -->|Gemini| N[Google API + RAG excerpts]
+    M -->|Ollama| O[Local Ollama + RAG excerpts]
+    D --> P[Client-side RAG chunks]
+    P --> N
+    P --> O
 ```
 
 ---
@@ -599,7 +630,7 @@ flowchart TD
 | Android | Kotlin, Android SDK, Android WebView, JavaScript, HTML, CSS, Mermaid.js |
 | Linux | Python 3, PySide6, Qt WebEngine, markdown-it-py, mdit-py-plugins, Pygments, Mermaid.js, KaTeX, Google Gemini API, hybrid RAG |
 | Windows | Python 3, PySide6, Qt WebEngine, markdown-it-py, mdit-py-plugins, Pygments, PyInstaller |
-| Web | HTML5, CSS, JavaScript, marked, highlight.js, browser FileReader and localStorage |
+| Web | HTML5, CSS, JavaScript, marked, highlight.js, Mermaid.js, browser FileReader and localStorage, optional Gemini API and local Ollama |
 
 ### Document lifecycle
 ```mermaid
@@ -627,15 +658,15 @@ For the most advanced documented desktop Markdown features, use **Linux V2**. Fo
 
 ### Mermaid example
 
-Linux V2, Windows V2 and Android V2 are the editions documented to render Mermaid diagrams. The Web edition currently shows Mermaid fenced blocks as code/text rather than drawing a diagram.
+Linux V2, Windows V2, Android V2 and the **Web** edition render Mermaid diagrams from fenced ` ```mermaid ` blocks. Desktop editions use a bundled `mermaid.min.js`; Web loads Mermaid from a CDN.
 
 ```mermaid
 flowchart LR
     A[Markdown source] --> B{Renderer}
     B -->|Linux V2| C[Mermaid diagram]
     B -->|Android V2| D[Mermaid diagram]
-    B -->|Windows| E[Code block]
-    B -->|Web| F[Code block]
+    B -->|Windows V2| E[Mermaid diagram]
+    B -->|Web| F[Mermaid diagram]
 ```
 
 ### Mathematical notation
@@ -660,7 +691,8 @@ Link previews and remote media need a network connection. A destination can bloc
 - Android reads documents through Android's document/file access mechanisms.
 - Linux V2, Windows V2 and Android V2 can request external metadata or media for supported previews.
 - Remote images, videos, thumbnails, fonts or CDN-hosted scripts/styles may contact their respective hosting services.
-- The Web edition loads `marked` and highlight.js assets from public CDNs in the current HTML.
+- The Web edition loads `marked`, highlight.js and Mermaid from public CDNs in the current HTML.
+- **Web AI:** optional Gemini chat stores the API key in browser `localStorage` and sends questions plus document excerpts to Google's API. Optional Ollama chat talks to `127.0.0.1:11434` from the browser (CORS must be enabled). Client-side RAG does not leave the machine except as those excerpts sent to the chosen provider.
 - Windows applies a Content Security Policy that blocks scripts embedded in Markdown content. Do not assume arbitrary embedded HTML/JavaScript is supported across all editions.
 
 Only open Markdown documents from sources you trust. External links and remote media can contact third-party services.
@@ -699,8 +731,10 @@ MD-FILE-VIEWER/
 │   ├── create-desktop-icon.bat
 │   └── README.md              # Windows guide
 ├── Web/
-│   ├── app.js                 # Browser file loading and Markdown rendering
-│   └── style.css              # Web themes and layout
+│   ├── app.js                 # Browser file loading, Markdown and Mermaid rendering
+│   ├── ai.js                  # Gemini / Ollama chat panel and commands
+│   ├── rag.js                 # Client-side document chunking and BM25 RAG
+│   └── style.css              # Web themes, layout and AI panel
 ├── .github/
 │   └── workflows/
 │       └── build-windows-exe.yml
@@ -729,6 +763,9 @@ MD-FILE-VIEWER/
 | Markdown file does not open in Web | Web | Use a supported extension and select the file through the browser picker. |
 | Web page has no syntax highlighting | Web | Check network access to the highlight.js CDN stylesheet/script. |
 | Web theme does not persist | Web | Check whether browser local storage is enabled for the page. |
+| Mermaid appears as code on Web | Web | Check network access to the Mermaid CDN; use a ` ```mermaid ` fence (not plain text). |
+| Web AI cannot reach Ollama | Web | Start Ollama, set `OLLAMA_ORIGINS=*`, restart the service, then `/connectla`. |
+| Web Gemini key rejected | Web | Create a key in Google AI Studio and paste it via `/connectca`. |
 
 For platform-specific steps, see the linked Android, Linux and Windows guides above.
 
