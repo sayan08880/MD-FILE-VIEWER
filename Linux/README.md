@@ -297,14 +297,81 @@ Open a document using the toolbar, a terminal argument or drag and drop. After i
 
 ---
 
-## AI chat (Google Gemini)
+## AI chat — Gemini online AI and Ollama local AI
 
-1. Open a Markdown file and press `Ctrl + Shift + A`.
-2. Type `/connectca`, paste your key from [Google AI Studio](https://aistudio.google.com/apikey) and press **Connect**.
-3. Ask questions about the open file. Type `/connectca` again to replace the key.
-4. Commands: `/connectca` adds the key, `/help` shows how to get a free key, `/use` shows the current key status, `/status` shows the model name and whether it is connected. The square button sends, or stops an answer.
+Linux V2 supports two AI providers in the same chat panel. Open the panel with **Ctrl + Shift + A**. The Markdown reader works normally even if you do not configure either provider.
 
-The key is stored in `~/.config/mdviewer/gemini_key` (plain text, readable only by your user). Large documents are searched with RAG (`rag.py`: heading-based chunks, keyword plus embedding ranking). Your questions and document text are sent to Google, and on the free tier Google may use them to improve its products, so do not use it with private files.
+### Online AI: Google Gemini
+
+1. Create an API key at [Google AI Studio](https://aistudio.google.com/apikey).
+2. Type `/connectca` in the AI panel.
+3. Paste the key into the connection dialog and press **Connect**.
+4. Ask questions about the currently open Markdown document.
+
+The key is saved at `~/.config/mdviewer/gemini_key` with permissions restricted to the current user. Gemini uses document context to answer. For documents over 8,000 characters, the RAG pipeline creates heading-based chunks and ranks them using keyword matching and Gemini embeddings, then supplies up to six relevant excerpts.
+
+### Local AI: Ollama
+
+Ollama runs models on your own computer and does not require a Gemini API key.
+
+1. Install Ollama using the [official Linux instructions](https://ollama.com/download/linux).
+2. Ensure the Ollama service is running.
+3. Download a chat model:
+
+```bash
+ollama pull llama3.2
+```
+
+4. Optional: download an embedding model for better semantic document retrieval:
+
+```bash
+ollama pull nomic-embed-text
+```
+
+5. Open the MD VIEWER AI panel and type `/connectla`. If one chat model is installed, it is selected automatically.
+
+The app communicates with Ollama through its local API at `http://127.0.0.1:11434`. You can select a model with `/la model-name`, or list available models with `/laall`.
+
+### AI commands
+
+| Command | Description |
+|---|---|
+| `/connectca` | Connect Google Gemini |
+| `/connectla` | Connect local Ollama |
+| `/la name` | Select one or more local chat models |
+| `/laall` | List local chat and embedding models |
+| `/statusla` | Show Ollama connection, selected/loaded models, RAM, CPU and GPU information |
+| `/statusca` | Show Gemini model and connection status |
+| `/use` | Show Gemini key and usage information |
+| `/clear` | Clear the current chat history |
+| `/help` | Show built-in help |
+
+### How RAG works
+
+Documents up to 8,000 characters are supplied as full context. Longer documents are split into heading-aware chunks. Keyword ranking is always available. If an Ollama embedding model is installed, the app also performs embedding-based retrieval and combines the rankings to select relevant excerpts. Gemini uses Gemini embeddings for its online retrieval path.
+
+```mermaid
+flowchart TD
+    A[Open Markdown document] --> B{Document length}
+    B -->|Up to 8000 characters| C[Full document context]
+    B -->|Long document| D[Heading-based chunks]
+    D --> E[Keyword retrieval]
+    D --> F[Optional embeddings]
+    G[Question] --> H[Query embedding]
+    E --> I[Hybrid ranking]
+    F --> I
+    H --> I
+    I --> J[Relevant excerpts]
+    C --> K[Selected AI provider]
+    J --> K
+    K --> L[Answer in chat]
+```
+
+### Privacy
+
+- **Gemini:** the question and document context/excerpts required for retrieval and generation are sent to Google's Gemini API. Review Google's current API terms and data practices before using confidential files.
+- **Ollama:** prompts and document context are sent to the local Ollama service at `127.0.0.1:11434`. Local model inference and optional embeddings run on your computer.
+- AI is optional. Reading Markdown does not require an AI provider or internet access beyond any external preview features you use.
 
 ---
 
@@ -316,8 +383,9 @@ Linux V2 files:
 MD-FILE-VIEWER/
 ├── Linux/
 │   ├── mdviewer.py          # V2 Linux application
-│   ├── chat.py              # AI chat panel (Gemini)
-│   ├── rag.py               # Document chunking and retrieval
+│   ├── chat.py              # Gemini + Ollama AI chat panel
+│   ├── local.py             # Ollama connection, models and system status
+│   ├── rag.py               # Document chunking and hybrid retrieval
 │   ├── mdviewer.svg         # Application icon
 │   ├── mermaid.min.js       # Mermaid diagram library
 │   ├── katex.min.js         # KaTeX math library
@@ -411,6 +479,3 @@ Useful documentation:
 
 This project is provided as-is for personal and educational use. Add a formal license file if you intend to publish it under a specific open-source license.
 
-## Local AI (Ollama)
-
-Run `ollama pull llama3.2`, then type `/connectla` in the chat. Type `/help` for all commands.
