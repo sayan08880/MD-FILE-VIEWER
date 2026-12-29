@@ -4,9 +4,7 @@ on:
   workflow_dispatch:
   push:
     paths:
-      - 'mdviewer.py'
-      - 'mdviewer.svg'
-      - 'Windows/requirements-windows.txt'
+      - 'Windows/**'
       - '.github/workflows/build-windows-exe.yml'
 
 permissions:
@@ -27,25 +25,31 @@ jobs:
           cache-dependency-path: Windows/requirements-windows.txt
 
       - name: Install dependencies
-        run: python -m pip install --upgrade pip && python -m pip install -r Windows/requirements-windows.txt
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -r Windows/requirements-windows.txt
 
-      - name: Build portable single-file EXE
+      - name: Build Windows V2 portable EXE
         shell: pwsh
         run: >-
           python -m PyInstaller --noconfirm --clean --onefile --windowed
           --name "MD Viewer"
-          --add-data "mdviewer.svg;."
+          --add-data "Windows/mdviewer.svg;."
+          --add-data "Windows/mermaid.min.js;."
+          --add-data "Windows/katex.min.js;."
           --collect-all PySide6
           --collect-all shiboken6
           --collect-all markdown_it
           --collect-all mdit_py_plugins
           --collect-all pygments
-          mdviewer.py
+          --collect-all linkify_it
+          --collect-all emoji
+          Windows/mdviewer.py
 
       - name: Upload EXE artifact
         uses: actions/upload-artifact@v4
         with:
-          name: MD-Viewer-Windows-Portable
+          name: MD-Viewer-Windows-V2-Portable
           path: dist/MD Viewer.exe
           if-no-files-found: error
           retention-days: 30
