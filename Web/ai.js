@@ -9,6 +9,7 @@
   const MODELS = [
     ["gemini-2.0-flash", "minimal"],
     ["gemini-2.0-flash-lite", "minimal"],
+    ["gemini-1.5-flash-latest", "low"],
     ["gemini-1.5-flash", "low"],
   ];
   const OLLAMA = "http://127.0.0.1:11434/api/";
@@ -153,7 +154,7 @@
 
       if (open) {
         // Focus chat input without scrolling the page
-        this.input.focus({ preventScroll: true });
+        try { this.input.focus({ preventScroll: true }); } catch (e) { this.input.focus(); }
         this.scrollMessagesToEnd();
       }
 
