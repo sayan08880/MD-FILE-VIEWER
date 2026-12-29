@@ -1,4 +1,4 @@
-# MD VIEWER
+# MD FILE VIEWER
 
 **A lightweight, read-only Markdown viewer available across Android, Linux, Windows and the Web.**
 
@@ -11,10 +11,28 @@ MD VIEWER turns Markdown source into a readable document with a clean interface.
   <a href="https://github.com/sayan08880/MD-FILE-VIEWER/blob/main/index.html">Web</a>
 </p>
 
+## Screenshot gallery
+
+Explore the MD FILE VIEWER interface through these six screenshots. Select any image to open it at full size.
+
+<table>
+  <tr>
+    <td align="center"><a href="Image/AppPic1.png"><img src="Image/AppPic1.png" alt="MD FILE VIEWER screenshot 1" width="280"></a></td>
+    <td align="center"><a href="Image/AppPic2.png"><img src="Image/AppPic2.png" alt="MD FILE VIEWER screenshot 2" width="280"></a></td>
+    <td align="center"><a href="Image/AppPic3.png"><img src="Image/AppPic3.png" alt="MD FILE VIEWER screenshot 3" width="280"></a></td>
+  </tr>
+  <tr>
+    <td align="center"><a href="Image/AppPic4.png"><img src="Image/AppPic4.png" alt="MD FILE VIEWER screenshot 4" width="280"></a></td>
+    <td align="center"><a href="Image/AppPic5.png"><img src="Image/AppPic5.png" alt="MD FILE VIEWER screenshot 5" width="280"></a></td>
+    <td align="center"><a href="Image/AppPic6.png"><img src="Image/AppPic6.png" alt="MD FILE VIEWER screenshot 6" width="280"></a></td>
+  </tr>
+</table>
+
 ---
 
 ## Contents
 
+- [Screenshot gallery](#screenshot-gallery)
 - [Platform overview](#platform-overview)
 - [What MD VIEWER does](#what-md-viewer-does)
 - [Platform feature comparison](#platform-feature-comparison)
