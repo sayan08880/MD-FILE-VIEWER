@@ -31,10 +31,11 @@ from pygments.formatters import HtmlFormatter
 from pygments.lexers import TextLexer, get_lexer_by_name
 from pygments.util import ClassNotFound
 from PySide6.QtNetwork import QNetworkAccessManager, QNetworkReply, QNetworkRequest
-from PySide6.QtCore import (QByteArray, QEasingCurve, QFileSystemWatcher, QSize, Qt, QTimer,
-                            QUrl, QVariantAnimation)
+from PySide6.QtCore import (QByteArray, QEasingCurve, QFileSystemWatcher, QPointF, QRect,
+                            QSize, Qt, QTimer, QUrl, QVariantAnimation)
 from PySide6.QtGui import (QAction, QColor, QDesktopServices, QIcon, QKeySequence,
-                           QLinearGradient, QPainter, QPalette, QPixmap, QRadialGradient)
+                           QLinearGradient, QPainter, QPalette, QPixmap, QPolygonF,
+                           QRadialGradient)
 from PySide6.QtWebEngineCore import (QWebEnginePage, QWebEngineScript,
                                      QWebEngineSettings)
 from PySide6.QtWebEngineWidgets import QWebEngineView
@@ -119,6 +120,41 @@ class GlassButton(QToolButton):
         self.setIcon(icon(self.name, self.colors[0]))
         QToolTip.hideText()
         super().leaveEvent(event)
+
+
+class TocTree(QTreeWidget):
+    """Contents tree that marks the selected row with a deep blue arrow."""
+
+    ARROW = "#1d4ed8"
+
+    def drawRow(self, painter, option, index):
+        if not self.selectionModel().isSelected(index):
+            super().drawRow(painter, option, index)
+            return
+        # Keep the selection background off the indent area, left of the title.
+        row = QRect(option.rect)
+        row.setLeft(self.visualRect(index).x())
+        painter.save()
+        painter.setClipRect(row)
+        super().drawRow(painter, option, index)
+        painter.restore()
+
+    def drawBranches(self, painter, rect, index):
+        if not self.selectionModel().isSelected(index):
+            super().drawBranches(painter, rect, index)
+            return
+        # A triangle whose tip points at the highlighted title.
+        tip_x = rect.x() + rect.width()
+        mid_y = rect.y() + rect.height() / 2
+        painter.save()
+        painter.setClipping(False)  # drawRow clipped out this area
+        painter.setRenderHint(QPainter.Antialiasing)
+        painter.setPen(Qt.NoPen)
+        painter.setBrush(QColor(self.ARROW))
+        painter.drawPolygon(QPolygonF([QPointF(tip_x - 11, mid_y - 7),
+                                       QPointF(tip_x - 1, mid_y),
+                                       QPointF(tip_x - 11, mid_y + 7)]))
+        painter.restore()
 
 
 def stylesheet(t):
@@ -566,7 +602,7 @@ class Viewer(QMainWindow):
             QWebEngineSettings.LocalContentCanAccessRemoteUrls, True)
         self.view.loadFinished.connect(self.restore_scroll)
 
-        self.toc = QTreeWidget()
+        self.toc = TocTree()
         self.toc.setHeaderLabel("Contents")
         self.toc.setMouseTracking(True)
         self.toc.itemClicked.connect(self.jump)

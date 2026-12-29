@@ -17,6 +17,8 @@ done
 [[ -r /etc/os-release ]] || { echo "Cannot identify Linux: /etc/os-release is missing." >&2; exit 1; }
 # shellcheck disable=SC1091
 . /etc/os-release
+ID="${ID:-linux}"
+ID_LIKE="${ID_LIKE:-}"  # optional: Arch and Debian do not set it
 DISTRO_ID="${ID,,}"
 DISTRO_LIKE="${ID_LIKE,,}"
 has_family() { [[ " $DISTRO_ID $DISTRO_LIKE " == *" $1 "* ]]; }
