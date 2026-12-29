@@ -41,7 +41,8 @@ from PySide6.QtWebEngineCore import (QWebEnginePage, QWebEngineScript,
 from PySide6.QtWebEngineWidgets import QWebEngineView
 from PySide6.QtWidgets import (QApplication, QFileDialog, QFrame, QHBoxLayout, QLineEdit,
                                QMainWindow, QMessageBox, QSplitter, QToolButton, QToolTip,
-                               QTreeWidget, QTreeWidgetItem, QVBoxLayout, QWidget)
+                               QTreeWidget, QTreeWidgetItem,
+                               QTreeWidgetItemIterator, QVBoxLayout, QWidget)
 
 try:
     import linkify_it  # noqa: F401  (used by markdown-it)
@@ -238,6 +239,28 @@ ENHANCE_JS = r"""
   }
   if (%(scroll)s) window.scrollTo(0, %(scroll)s);
 })();
+"""
+
+
+# Finds the heading of the section now being read.
+CURRENT_HEADING_JS = r"""
+(() => {
+  const heads = [...document.querySelectorAll("h1[id],h2[id],h3[id],h4[id],h5[id],h6[id]")];
+  if (!heads.length) return "";
+  // Short last sections never reach the top, so handle the end of the page.
+  if (window.scrollY > 0 &&
+      window.innerHeight + window.scrollY >= document.documentElement.scrollHeight - 2) {
+    const picked = document.getElementById(decodeURIComponent(location.hash.slice(1)));
+    const box = picked && picked.getBoundingClientRect();
+    return box && box.top >= 0 && box.top < window.innerHeight ? picked.id : heads.at(-1).id;
+  }
+  let current = heads[0];
+  for (const h of heads) {
+    if (h.getBoundingClientRect().top > 80) break;
+    current = h;
+  }
+  return current.id;
+})()
 """
 
 
@@ -607,6 +630,11 @@ class Viewer(QMainWindow):
         self.toc.setMouseTracking(True)
         self.toc.itemClicked.connect(self.jump)
 
+        # Move the arrow along as the document scrolls (at most every 80 ms).
+        self.spy_timer = QTimer(self, singleShot=True, interval=80)
+        self.spy_timer.timeout.connect(self.find_current_heading)
+        self.view.page().scrollPositionChanged.connect(self.queue_heading_check)
+
         def glass(child, margin):
             frame = QFrame(objectName="glass")
             layout = QVBoxLayout(frame)
@@ -717,6 +745,8 @@ class Viewer(QMainWindow):
         # Let the splitter handle resize it again.
         self.side.setMinimumWidth(0)
         self.side.setMaximumWidth(16777215)
+        if self.side_open:
+            self.queue_heading_check()
 
     def toggle_bar(self):
         show = self.bar.isHidden()
@@ -833,6 +863,33 @@ class Viewer(QMainWindow):
             stack.append((level, item))
         self.toc.expandAll()
 
+    def queue_heading_check(self, *_):
+        if not self.spy_timer.isActive():
+            self.spy_timer.start()
+
+    def find_current_heading(self):
+        self.view.page().runJavaScript(
+            CURRENT_HEADING_JS, QWebEngineScript.ApplicationWorld, self.mark_heading)
+
+    def mark_heading(self, anchor):
+        if not anchor:
+            return
+        items = QTreeWidgetItemIterator(self.toc)
+        while items.value():
+            item = items.value()
+            if item.data(0, Qt.UserRole) == anchor:
+                # If the user folded its section, mark the folded heading instead.
+                parent = item.parent()
+                while parent:
+                    if not parent.isExpanded():
+                        item = parent
+                    parent = parent.parent()
+                if item is not self.toc.currentItem():
+                    self.toc.setCurrentItem(item)
+                self.toc.scrollToItem(item)
+                return
+            items += 1
+
     def jump(self, item):
         url = QUrl(self.page_url)
         url.setFragment(item.data(0, Qt.UserRole))
@@ -895,6 +952,7 @@ class Viewer(QMainWindow):
         for url, kind in self.wanted:
             self.fill_card(url, kind)
         page, world = self.view.page(), QWebEngineScript.ApplicationWorld
+        self.queue_heading_check()
         # The libraries are large, so send them only if this document needs them.
         check = 'document.querySelector("pre.mermaid, .math") !== null && !window.enhanceReady'
         dark, scroll = json.dumps(self.theme == "dark"), json.dumps(self.scroll_to)
