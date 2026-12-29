@@ -9,6 +9,7 @@ UI (themes, open, sample, clear, drag-and-drop) is unchanged. AI is added as a s
 - Dark Glass / Light / OLED themes
 - Open `.md` files or drag & drop
 - GFM + syntax highlighting
+- **Mermaid** diagrams (` ```mermaid ` fences)
 - **AI Chat** panel (`AI Chat` button or **Ctrl+Shift+A**)
   - Online: free Google Gemini API
   - Local: Ollama on `127.0.0.1:11434`
