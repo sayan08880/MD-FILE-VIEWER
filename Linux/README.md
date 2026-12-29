@@ -281,11 +281,23 @@ Open a document using the toolbar, a terminal argument or drag and drop. After i
 | `Ctrl + H` | Show or hide the top toolbar |
 | `Ctrl + S` | Show or hide the table of contents |
 | `Ctrl + T` | Switch dark / light theme |
+| `Ctrl + Shift + A` | Open or close the AI chat panel |
 | `Ctrl + F` | Open find in page |
 | `Esc` | Close find in page |
 | `Ctrl + =` | Zoom in |
 | `Ctrl + -` | Zoom out |
 | `Ctrl + 0` | Reset zoom |
+
+---
+
+## AI chat (Google Gemini)
+
+1. Open a Markdown file and press `Ctrl + Shift + A`.
+2. Type `/connect`, paste your key from [Google AI Studio](https://aistudio.google.com/apikey) and press **Connect**.
+3. Ask questions about the open file. Type `/connect` again to replace the key.
+4. Commands: `/connect` adds the key, `/help` shows how to get a free key, `/use` shows the current key status. The square button sends, or stops an answer.
+
+The key is stored in `~/.config/mdviewer/gemini_key` (plain text, readable only by your user). Large documents are searched with RAG (`rag.py`: heading-based chunks, keyword plus embedding ranking). Your questions and document text are sent to Google, and on the free tier Google may use them to improve its products, so do not use it with private files.
 
 ---
 
@@ -297,6 +309,8 @@ Linux V2 files:
 MD-FILE-VIEWER/
 ├── Linux/
 │   ├── mdviewer.py          # V2 Linux application
+│   ├── chat.py              # AI chat panel (Gemini)
+│   ├── rag.py               # Document chunking and retrieval
 │   ├── mdviewer.svg         # Application icon
 │   ├── mermaid.min.js       # Mermaid diagram library
 │   ├── katex.min.js         # KaTeX math library

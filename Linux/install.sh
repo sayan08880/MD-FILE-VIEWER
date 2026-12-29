@@ -5,7 +5,7 @@ set -euo pipefail
 SRC="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 APP_DIR="$HOME/.Apps/mdviewer"
 VENV_DIR="$APP_DIR/.venv"
-FILES=(mdviewer.py mdviewer.svg mermaid.min.js katex.min.js)
+FILES=(mdviewer.py chat.py rag.py mdviewer.svg mermaid.min.js katex.min.js)
 
 if [[ "${EUID}" -eq 0 ]]; then
     echo "Do not run this installer with sudo. Use: bash Linux/install.sh" >&2

@@ -2,8 +2,9 @@
 # Remove MD Viewer. Your Markdown documents are not touched.
 set -euo pipefail
 
-rm -f "$HOME/.Apps/mdviewer"/{mdviewer.py,mdviewer.svg,mermaid.min.js,katex.min.js}
+rm -f "$HOME/.Apps/mdviewer"/{mdviewer.py,chat.py,rag.py,mdviewer.svg,mermaid.min.js,katex.min.js}
 rm -rf "$HOME/.Apps/mdviewer"
+rm -rf "$HOME/.config/mdviewer"  # saved Gemini API key
 rm -f "$HOME/.local/share/applications/mdviewer.desktop"
 
 DESKTOP_DIR=""

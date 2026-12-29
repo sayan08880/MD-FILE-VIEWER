@@ -53,6 +53,8 @@ try:
 except ImportError:
     emoji = None
 
+from chat import ChatPanel
+
 APP_ICON = Path(__file__).resolve().with_name("mdviewer.svg")
 EXTENSIONS = {".md", ".markdown", ".mdown", ".mkd"}
 
@@ -79,6 +81,7 @@ ICONS = {
     "Zoom out": '<circle cx="11" cy="11" r="7"/><path d="M8 11h6M16.5 16.5 21 21"/>',
     "Zoom in": '<circle cx="11" cy="11" r="7"/><path d="M8 11h6M11 8v6M16.5 16.5 21 21"/>',
     "Reset": '<path d="M4 12a8 8 0 1 0 2.5-5.8M4 4v5h5"/>',
+    "AI chat": '<path d="M4 5h16v11H9l-5 4z"/><path d="M8 9h8M8 12h5"/>',
     "Hide bar": '<path d="M6 14l6-6 6 6"/>',
 }
 
@@ -183,6 +186,7 @@ QHeaderView::section {{ background: transparent; border: none; padding: 6px;
   color: {t['muted']}; font-weight: bold; }}
 QSplitter::handle {{ background: transparent; }}
 QStatusBar {{ background: transparent; color: {t['muted']}; }}
+QTextBrowser {{ background: transparent; border: none; }}
 QScrollBar:vertical {{ background: transparent; width: 9px; }}
 QScrollBar::handle:vertical {{ background: {t['edge']}; border-radius: 4px; min-height: 30px; }}
 QScrollBar::add-line, QScrollBar::sub-line {{ width: 0; height: 0; }}
@@ -652,11 +656,24 @@ class Viewer(QMainWindow):
         self.side_anim = QVariantAnimation(self)
         self.side_anim.setDuration(250)
         self.side_anim.setEasingCurve(QEasingCurve.InOutCubic)
-        self.side_anim.valueChanged.connect(self.side.setFixedWidth)
+        self.side_anim.valueChanged.connect(self.side_step)
         self.side_anim.finished.connect(self.sidebar_done)
         split.addWidget(glass(self.view, 8))
         split.setStretchFactor(1, 1)
-        split.setSizes([240, 860])
+        self.chat = ChatPanel(self.document_text)
+        split.addWidget(self.chat)
+        split.setCollapsible(2, False)
+        split.setStretchFactor(2, 0)
+        split.setSizes([240, 860, 360])
+        self.chat.hide()  # Ctrl+Shift+A shows it
+        self.chat_open = False
+        self.chat_width = 360
+        self.chat_anim = QVariantAnimation(self)
+        self.chat_anim.setDuration(250)
+        self.chat_anim.setEasingCurve(QEasingCurve.InOutCubic)
+        self.split = split
+        self.chat_anim.valueChanged.connect(self.chat_step)
+        self.chat_anim.finished.connect(self.chat_done)
 
         central = QWidget()
         self.column = QVBoxLayout(central)
@@ -713,6 +730,7 @@ class Viewer(QMainWindow):
         button("Zoom out", "Ctrl+-", lambda: self.zoom(-0.1))
         button("Zoom in", "Ctrl+=", lambda: self.zoom(0.1))
         button("Reset", "Ctrl+0", lambda: self.view.setZoomFactor(1.0))
+        button("AI chat", "Ctrl+Shift+A", self.toggle_chat)
         row.addStretch()
         self.search = QLineEdit(self, placeholderText="Find in page (Esc to close)")
         self.search.setObjectName("find")
@@ -739,6 +757,12 @@ class Viewer(QMainWindow):
         self.side_anim.setEndValue(self.side_width if self.side_open else 1)
         self.side_anim.start()
 
+    def side_step(self, width):
+        """Give the sidebar its space explicitly; the splitter may have it at zero."""
+        self.side.setFixedWidth(width)
+        chat = 0 if self.chat.isHidden() else self.split.sizes()[2]
+        self.split.setSizes([width, max(self.split.width() - width - chat, 0), chat])
+
     def sidebar_done(self):
         if not self.side_open:
             self.side.hide()
@@ -747,6 +771,46 @@ class Viewer(QMainWindow):
         self.side.setMaximumWidth(16777215)
         if self.side_open:
             self.queue_heading_check()
+
+    def toggle_chat(self):
+        """Slide the AI panel in from the right."""
+        running = self.chat_anim.state() == QVariantAnimation.Running
+        self.chat_anim.stop()
+        if self.chat_open and not running and self.chat.width() > 1:
+            self.chat_width = self.chat.width()  # remember a dragged width
+        start = 1 if self.chat.isHidden() else self.chat.width()
+        self.chat_open = not self.chat_open
+        self.chat.slide_width = self.chat_width
+        self.chat.setFixedWidth(start)
+        self.chat.show()
+        self.chat_anim.setStartValue(start)
+        self.chat_anim.setEndValue(self.chat_width if self.chat_open else 1)
+        self.chat_anim.start()
+
+    def chat_step(self, width):
+        """Keep the panel against the right edge, so its left edge does the moving."""
+        self.chat.setFixedWidth(width)
+        side = self.split.sizes()[0]
+        self.split.setSizes([side, max(self.split.width() - side - width, 0), width])
+
+    def chat_done(self):
+        if not self.chat_open:
+            self.chat.hide()
+            self.view.setFocus()
+        self.chat.slide_width = 0
+        self.chat.setMinimumWidth(280)
+        self.chat.setMaximumWidth(16777215)
+        self.chat.content.setGeometry(self.chat.rect())
+        if self.chat_open:
+            self.chat.input.setFocus()
+
+    def document_text(self):
+        if self.path is None:
+            return None, ""
+        try:
+            return self.path, self.path.read_text(encoding="utf-8-sig", errors="replace")
+        except OSError:
+            return self.path, ""
 
     def toggle_bar(self):
         show = self.bar.isHidden()
@@ -811,6 +875,7 @@ class Viewer(QMainWindow):
         if self.watcher.files():
             self.watcher.removePaths(self.watcher.files())
         self.path = path
+        self.chat.document_changed(path)
         self.setWindowTitle(f"{path.name} - MD Viewer")
         self.statusBar().showMessage(str(path), 3000)
         self.render()
