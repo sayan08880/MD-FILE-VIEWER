@@ -149,16 +149,20 @@ Preview information is not guaranteed for every URL. It can depend on internet a
 ### Android architecture
 
 ```mermaid
-flowchart TD    A[Android user] --> B[MD VIEWER Kotlin app]
+flowchart TD
+    A[Android user] --> B[MD VIEWER Kotlin app]
     B --> C[Choose Markdown document]
     C --> D[Markdown processing]
     D --> E[HTML document]
     E --> F[Android WebView]
+
     F --> G[Formatted Markdown]
     F --> H[Mermaid in V2]
     F --> I[Link and media previews in V2]
+
     H --> J[Rendered diagram]
     I --> K[Preview content]
+
     G --> L[Readable document]
     J --> L
     K --> L
